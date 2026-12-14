@@ -80,7 +80,7 @@ A preset bundles a model, provider, system prompt, and tool list into a reusable
 ```python
 preset = co.register_agent_preset(
     "researcher",
-    model="glm-5.1",
+    model="glm-5.4",
     provider="mock",       # swap to "zhipu" for real calls
     system_prompt="You are a research assistant. Use the search tool when needed.",
     tools=["search"],

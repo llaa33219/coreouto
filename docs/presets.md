@@ -9,7 +9,7 @@ import coreouto as co
 
 preset = co.register_agent_preset(
     "researcher",
-    model="gemini-2.5-pro",
+    model="gemini-4-carbon",
     provider="google",
     system_prompt="You are a research assistant. Cite your sources.",
     tools=["search"],
@@ -54,7 +54,7 @@ The `to_config()` method returns an `AgentConfig` with the preset's values:
 
 ```python
 config = preset.to_config()
-# AgentConfig(name="researcher", model="gemini-2.5-pro", provider="google", ...)
+# AgentConfig(name="researcher", model="gemini-4-carbon", provider="google", ...)
 ```
 
 You can modify the config before passing it to an agent:
@@ -71,7 +71,7 @@ Get a preset by name:
 
 ```python
 preset = co.get_agent_preset("researcher")
-print(preset.model)       # "gemini-2.5-pro"
+print(preset.model)       # "gemini-4-carbon"
 print(preset.description) # "A research agent that searches the web."
 ```
 
@@ -99,7 +99,7 @@ Presets exist as a registry layer between configuration and execution. This matt
 
 ```python
 # In production:
-co.register_agent_preset("researcher", model="gemini-2.5-pro", provider="google", tools=["search"])
+co.register_agent_preset("researcher", model="gemini-4-carbon", provider="google", tools=["search"])
 
 # In tests:
 co.register_agent_preset("researcher", model="test", provider="mock", tools=["search"])
@@ -127,7 +127,7 @@ def write_draft(topic: str) -> str:
 # A researcher that searches
 co.register_agent_preset(
     "researcher",
-    model="gemini-2.5-pro",
+    model="gemini-4-carbon",
     provider="google",
     system_prompt="You research topics thoroughly.",
     tools=["search"],
@@ -136,7 +136,7 @@ co.register_agent_preset(
 # A writer that drafts
 co.register_agent_preset(
     "writer",
-    model="gemini-2.5-pro",
+    model="gemini-4-carbon",
     provider="google",
     system_prompt="You write clear, concise prose.",
     tools=["write_draft"],

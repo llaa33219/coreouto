@@ -12,7 +12,7 @@ from coreouto.providers.openai import OpenAIProvider
 
 co.register_provider("moonshot", OpenAIProvider(
     api_key="...",
-    base_url="https://api.moonshot.ai/v1",
+    base_url="https://api.kimi.ai/coding/v1",
 ))
 co.providers.openai.register(api_key="sk-...")
 
@@ -52,7 +52,7 @@ co.register_tool("delegate_to_researcher")(research_tool.handler)
 # Parent orchestrator
 co.register_agent_preset(
     "orchestrator",
-    model="kimi-k2.6",
+    model="k3.1-pro",
     provider="moonshot",
     system_prompt="You are an orchestrator. Delegate research tasks to the researcher.",
     tools=["delegate_to_researcher"],
@@ -103,11 +103,11 @@ co.providers.openai.register(api_key="sk-...")
 co.providers.anthropic.register(api_key="sk-ant-...")
 
 co.register_agent_preset(
-    "researcher", model="gpt-5.5", provider="openai",
+    "researcher", model="gpt-6.3-astra", provider="openai",
     system_prompt="Research the topic thoroughly.",
 )
 co.register_agent_preset(
-    "writer", model="claude-sonnet-4-6", provider="anthropic",
+    "writer", model="claude-fable-5-2", provider="anthropic",
     system_prompt="Write a clear summary based on the research.",
 )
 
@@ -161,11 +161,11 @@ co.register_tool(dispatcher.name, description=dispatcher.description)(dispatcher
 
 ```python
 co.register_agent_preset(
-    "researcher", model="gpt-5.5", provider="openai",
+    "researcher", model="gpt-6.3-astra", provider="openai",
     system_prompt="You research topics thoroughly.",
 )
 co.register_agent_preset(
-    "writer", model="claude-sonnet-4-6", provider="anthropic",
+    "writer", model="claude-fable-5-2", provider="anthropic",
     system_prompt="You write clear summaries.",
 )
 
@@ -173,7 +173,7 @@ dispatcher = co.make_delegate_tool()
 co.register_tool(dispatcher.name, description=dispatcher.description)(dispatcher.handler)
 
 co.register_agent_preset(
-    "coordinator", model="kimi-k2.6", provider="moonshot",
+    "coordinator", model="k3.1-pro", provider="moonshot",
     system_prompt=(
         "You coordinate work. Use `call_agent` to delegate tasks. "
         "Pass the agent name and a message. When you are done, respond with text and no tool calls to end the loop. "

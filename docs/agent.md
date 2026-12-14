@@ -15,7 +15,7 @@ import coreouto as co
 
 # From a preset:
 preset = co.register_agent_preset(
-    "writer", model="claude-opus-4-8", provider="anthropic",
+    "writer", model="claude-fable-5-2", provider="anthropic",
     system_prompt="You write clearly and concisely.",
 )
 agent = co.Agent(preset.to_config())
@@ -23,7 +23,7 @@ agent = co.Agent(preset.to_config())
 # From config directly:
 config = co.AgentConfig(
     name="writer",
-    model="claude-opus-4-8",
+    model="claude-fable-5-2",
     provider="anthropic",
     system_prompt="You write clearly and concisely.",
     tools=[],
@@ -63,7 +63,7 @@ You can pass an `override` config to change settings for a single call:
 
 ```python
 override = co.AgentConfig(
-    name="writer", model="claude-sonnet-4-6", provider="anthropic",
+    name="writer", model="claude-sonnet-5-5", provider="anthropic",
     system_prompt="Be poetic.",
 )
 response = await agent.call("Write something.", override=override)
@@ -137,7 +137,7 @@ When the model issues multiple tool calls in a single turn (very common with Cla
 ```python
 config = co.AgentConfig(
     name="researcher",
-    model="claude-sonnet-4-6",
+    model="claude-sonnet-5-5",
     provider="anthropic",
     tools=["search", "fetch_page", "summarize"],
     parallel_tool_calls=True,
@@ -196,7 +196,7 @@ except co.MaxIterationsError as e:
 ```python
 config = co.AgentConfig(
     name="deep-researcher",
-    model="claude-opus-4-8",
+    model="claude-opus-5-5",
     provider="anthropic",
     tools=["search"],
     max_iterations=200,  # cap the loop
@@ -355,7 +355,7 @@ For non-canonical, provider-specific settings (like OpenAI's `response_format` o
 ```python
 config = co.AgentConfig(
     name="writer",
-    model="claude-opus-4-8",
+    model="claude-opus-5-5",
     provider="anthropic",
     provider_config={"temperature": 0.3, "max_tokens": 1024},
 )

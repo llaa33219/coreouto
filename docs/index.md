@@ -13,7 +13,7 @@ def search(query: str) -> str:
 co.providers.openai.register(api_key="...")
 
 preset = co.register_agent_preset(
-    "researcher", model="gpt-5.5", provider="openai",
+    "researcher", model="gpt-6.3-astra", provider="openai",
     system_prompt="You are a research assistant.",
     tools=["search"],
 )

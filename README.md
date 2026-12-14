@@ -27,7 +27,7 @@ co.register_provider("minimax", OpenAIProvider(
 ))
 
 preset = co.register_agent_preset(
-    "researcher", model="MiniMax-M3", provider="minimax",
+    "researcher", model="MiniMax-M4", provider="minimax",
     system_prompt="You are a research assistant.",
     tools=["search"],
 )

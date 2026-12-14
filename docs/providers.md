@@ -13,7 +13,7 @@ co.providers.openai.register(api_key="sk-...")
 
 co.register_agent_preset(
     "writer",
-    model="gpt-5.5",
+    model="gpt-6.3-astra",
     provider="openai",
 )
 ```
@@ -28,7 +28,6 @@ co.providers.openai.register(
 )
 ```
 
-Recommended models: `gpt-5.5` (flagship, reasoning), `gpt-5.4-mini` (cheap).
 
 Install: `pip install coreouto[openai]`
 
@@ -39,19 +38,18 @@ co.providers.anthropic.register(api_key="sk-ant-...")
 
 co.register_agent_preset(
     "writer",
-    model="claude-opus-4-8",
+    model="claude-fable-5-2",
     provider="anthropic",
 )
 ```
 
-Recommended models: `claude-opus-4-8` (flagship, 1M context), `claude-sonnet-4-6` (best speed/intelligence), `claude-haiku-4-5` (fast/cheap).
 
 **Reasoning effort** (adaptive thinking + effort parameter):
 
 ```python
 co.register_agent_preset(
     "deep-thinker",
-    model="claude-sonnet-4-6",
+    model="claude-opus-5-5",
     provider="anthropic",
     provider_config={"reasoning_effort": "high"},
 )
@@ -72,12 +70,11 @@ co.providers.google.register(api_key="...")
 
 co.register_agent_preset(
     "writer",
-    model="gemini-2.5-pro",
+    model="gemini-4-carbon",
     provider="google",
 )
 ```
 
-Recommended models: `gemini-2.5-pro` (flagship), `gemini-2.5-flash` (best price/perf).
 
 Install: `pip install coreouto[google]`
 
@@ -90,7 +87,7 @@ co.providers.openai_response.register(api_key="sk-...")
 
 co.register_agent_preset(
     "writer",
-    model="gpt-5.5",
+    model="gpt-6.3-astra",
     provider="openai-response",
     provider_config={"reasoning_effort": "medium"},
 )
@@ -176,10 +173,6 @@ co.register_provider("moonshot", OpenAIProvider(
 ))
 ```
 
-Recommended models:
-- MiniMax: `MiniMax-M3` (flagship, 1M context, multimodal)
-- Zhipu GLM: `glm-5.1` (flagship), `glm-4.7-flash` (free!)
-- Moonshot Kimi: `kimi-k2.6` (flagship, 256K context)
 
 Install: `pip install coreouto[openai]` (these providers use the OpenAI SDK under the hood).
 
@@ -236,7 +229,7 @@ GoogleProvider(api_key="...", stream=True)
 
 ```python
 co.register_agent_preset(
-    "thinker", model="claude-opus-4-8", provider="anthropic",
+    "thinker", model="claude-fable-5-2", provider="anthropic",
     provider_passthrough={"stream": True},
 )
 ```
@@ -377,7 +370,7 @@ print(response.content)  # => "Fusion energy is progressing."
 ```python
 config = co.AgentConfig(
     name="writer",
-    model="gpt-5.5",
+    model="gpt-6.3-astra",
     provider="openai",
     provider_config={
         "temperature": 0.7,
@@ -423,7 +416,7 @@ For provider-specific parameters that are not part of the canonical 8, use `prov
 ```python
 config = co.AgentConfig(
     name="writer",
-    model="gpt-5.5",
+    model="gpt-6.3-astra",
     provider="openai",
     provider_config={"temperature": 0.7, "max_tokens": 2048},
     provider_passthrough={"response_format": {"type": "json_object"}},
@@ -435,7 +428,7 @@ config = co.AgentConfig(
 ```python
 preset = co.register_agent_preset(
     "writer",
-    model="gpt-5.5",
+    model="gpt-6.3-astra",
     provider="openai",
     provider_passthrough={"response_format": {"type": "json_object"}},
 )

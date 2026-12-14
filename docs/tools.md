@@ -203,7 +203,7 @@ co.register_provider("minimax", OpenAIProvider(
 
 preset = co.register_agent_preset(
     "researcher",
-    model="MiniMax-M3",
+    model="MiniMax-M4",
     provider="minimax",
     tools=["search", "fetch_page"],
 )
