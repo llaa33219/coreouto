@@ -86,8 +86,8 @@ def iteration_notification_hook(
 
 
 def tool_usage_collection_hook(
-    *, sink: list[tuple[str, str, bool]] | None = None
-) -> tuple[Callable[..., None], list[tuple[str, str, bool]]]:
+    *, sink: list[tuple[str, str | None, bool]] | None = None
+) -> tuple[Callable[..., None], list[tuple[str, str | None, bool]]]:
     if sink is None:
         sink = []
 

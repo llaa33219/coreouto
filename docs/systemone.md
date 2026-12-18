@@ -39,12 +39,12 @@ from coreouto.systemone.typesafe import register as register_typesafe
 @co.register_tool("restart_service")
 def restart_service() -> str:
     """Restart the service."""
-    return "restarted"
+    return "restarted; latency 1.1x normal, error rate 0.2%"
 
 @co.register_tool("page_oncall")
 def page_oncall() -> str:
     """Page the on-call engineer."""
-    return "paged"
+    return "on-call paged; latency 1.1x normal, error rate 0.2%"
 
 register_typesafe(api_key="...")                    # registers System One model "typesafe"
 co.register_provider("jev", co.SystemOneProvider("typesafe"))
@@ -53,6 +53,7 @@ preset = co.register_agent_preset(
     "incident", model="jev-latest", provider="jev",
     system_prompt="Resolve the incident with the available tools.",
     tools=["restart_service", "page_oncall"],
+    max_iterations=10,
 )
 response = co.Agent(preset.to_config()).call_sync(
     "API latency is 10x normal.",
@@ -101,7 +102,7 @@ co.register_provider(
 - Text info goes in `TextBlock`s — they are merged into the state as `state["context"]` for that turn. Media goes in `ImageBlock` / `AudioBlock` / `VideoBlock`s — sent as base64 data URIs in the request body (`images` / `audio` / `videos` fields — the System One multimodal extension), not inside `state`. A callback may return both.
 - Remote URLs are not accepted by these endpoints: URL-based blocks raise a clear `ValueError`. Pass raw bytes. `DocumentBlock` is rejected likewise — no channel carries it.
 
-System One models that do not accept media simply never receive any — `media` is `None` unless `turn_input` is set.
+Media is sent whenever `turn_input` returns media blocks; an endpoint that does not accept the `images` / `audio` / `videos` fields rejects the request — the default TypeSafe Jev endpoint answers `400 Invalid request.` — so return media only for models that accept it.
 
 ## Hooks
 

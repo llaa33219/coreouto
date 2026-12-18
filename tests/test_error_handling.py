@@ -35,6 +35,15 @@ class FakeCodeError(Exception):
         super().__init__(message or f"code={code}")
 
 
+class FakeTypesafeError(Exception):
+    """Mirrors typesafe-sdk: TypeSafeAPIError exposes .status, not .status_code or .code."""
+
+    def __init__(self, status: int | str, message: str = "") -> None:
+        self.status = status
+        self.message = message
+        super().__init__(message or f"HTTP {status}")
+
+
 class RaisingProvider:
     def __init__(self, exc: BaseException) -> None:
         self._exc = exc
@@ -152,6 +161,18 @@ class TestMatchErrorRule:
 
     def test_empty_rules_returns_none(self):
         assert _match_error_rule(FakeStatusError(500), []) is None
+
+    def test_match_by_status_attribute_typesafe_style(self):
+        rules = [ErrorRule(status_code=400, reaction="terminate", message="bad request")]
+        assert _match_error_rule(FakeTypesafeError(400), rules) is rules[0]
+
+    def test_no_match_different_status_attribute_typesafe_style(self):
+        rules = [ErrorRule(status_code=400, reaction="terminate", message="bad request")]
+        assert _match_error_rule(FakeTypesafeError(401), rules) is None
+
+    def test_string_status_attribute_does_not_match_status_code(self):
+        rules = [ErrorRule(status_code=400, reaction="terminate", message="bad request")]
+        assert _match_error_rule(FakeTypesafeError("INVALID_ARGUMENT"), rules) is None
 
 
 # ===========================================================================
@@ -355,6 +376,24 @@ class TestOnProviderErrorHook:
             await agent.call("hello")
 
         assert len(events) == 0
+
+    @pytest.mark.asyncio
+    async def test_hook_carries_typesafe_status_code(self):
+        provider = RaisingProvider(FakeTypesafeError(400, "bad request"))
+        provider.error_handling = [
+            ErrorRule(status_code=400, reaction="terminate", message="bad request"),
+        ]
+        register_provider("mock", provider)
+
+        events: list[dict[str, Any]] = []
+        register_hook(ON_PROVIDER_ERROR, lambda **kw: events.append(kw))
+
+        agent = Agent(_config("mock"))
+        response = await agent.call("hello")
+
+        assert response.content == "bad request"
+        assert len(events) == 1
+        assert events[0]["status_code"] == 400
 
 
 # ===========================================================================

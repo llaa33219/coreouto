@@ -1,16 +1,25 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from coreouto._types import LLMResponse, Message, TextBlock, ToolCall, ToolResult, Usage
 from coreouto.providers import register_provider
 from coreouto.tools import Tool
 
-try:
+if TYPE_CHECKING:
     from openai import AsyncOpenAI
-except ImportError:
-    AsyncOpenAI = None
+
+
+def _import_openai():
+    """Import the OpenAI SDK client class, or raise a helpful ImportError."""
+    try:
+        from openai import AsyncOpenAI
+    except ImportError as exc:
+        raise ImportError(
+            "The openai package is required. Install it with: pip install coreouto[openai]"
+        ) from exc
+    return AsyncOpenAI
 
 
 class OpenAIProvider:
@@ -28,14 +37,11 @@ class OpenAIProvider:
         if client is not None:
             self._client = client
         else:
-            if AsyncOpenAI is None:
-                raise ImportError(
-                    "The openai package is required. Install it with: pip install coreouto[openai]"
-                )
+            client_cls = _import_openai()
             client_kwargs: dict[str, Any] = {"api_key": api_key, "base_url": base_url}
             if timeout is not None:
                 client_kwargs["timeout"] = timeout
-            self._client = AsyncOpenAI(**client_kwargs)
+            self._client = client_cls(**client_kwargs)
         self._stream = stream
         self.error_handling = error_handling
 
@@ -226,21 +232,21 @@ class OpenAIProvider:
                     if getattr(fn, "arguments", None):
                         slot["arguments"] += fn.arguments
 
-        tool_calls = [
-            ChatCompletionMessageToolCall(
-                id=slot["id"],
-                type="function",
-                function=Function(name=slot["name"], arguments=slot["arguments"]),
-            )
-            for _, slot in sorted(tool_deltas.items())
-        ]
         message = ChatCompletionMessage(
             role="assistant",
             content="".join(content_parts) or None,
-            tool_calls=tool_calls or None,
+            tool_calls=[
+                ChatCompletionMessageToolCall(
+                    id=slot["id"],
+                    type="function",
+                    function=Function(name=slot["name"], arguments=slot["arguments"]),
+                )
+                for _, slot in sorted(tool_deltas.items())
+            ]
+            or None,
         )
         if reasoning_parts:
-            message.reasoning_content = "".join(reasoning_parts)
+            cast(Any, message).reasoning_content = "".join(reasoning_parts)
         return ChatCompletion(
             id=completion_id,
             choices=[Choice(index=0, finish_reason=finish_reason or "stop", message=message)],
@@ -272,6 +278,7 @@ class OpenAIProvider:
                 f"({detected}). Use the 'openai-response' provider instead, which "
                 f"supports tool results with text + image content."
             )
+        assert result.content is not None  # ToolResult requires content or blocks
         return Message(
             role="tool",
             tool_call_id=tool_call.id,
@@ -281,7 +288,7 @@ class OpenAIProvider:
 
 
 try:
-    provider = OpenAIProvider() if AsyncOpenAI is not None else None
+    provider: OpenAIProvider | None = OpenAIProvider()
 except Exception:
     provider = None
 

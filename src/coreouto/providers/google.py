@@ -23,6 +23,18 @@ except ImportError as exc:
     ) from exc
 
 
+def _system_text(msg: Message) -> str:
+    """Flatten a system message to text (text blocks are joined with newlines)."""
+    if isinstance(msg.content, str):
+        return msg.content
+    parts: list[str] = []
+    for block in msg.content:
+        if not isinstance(block, TextBlock):
+            raise ValueError(f"system message content must be text, got {type(block).__name__}")
+        parts.append(block.text)
+    return "\n".join(parts)
+
+
 def _is_text_block(block: Any) -> bool:
     return isinstance(block, TextBlock)
 
@@ -91,7 +103,7 @@ class GoogleProvider:
             system_parts.append(system_prompt)
         for msg in messages:
             if msg.role == "system":
-                system_parts.append(msg.content)
+                system_parts.append(_system_text(msg))
         system_instruction = "\n".join(system_parts) if system_parts else None
 
         conversation: list[Any] = []
@@ -107,7 +119,7 @@ class GoogleProvider:
                 conversation.append(types.Content(role="user", parts=parts))
                 continue
             if msg.role == "assistant":
-                parts: list[Any] = []
+                parts = []
                 if msg.content:
                     if isinstance(msg.content, list):
                         for item in msg.content:
@@ -270,7 +282,7 @@ class GoogleProvider:
             )
         return Message(
             role="tool",
-            content=result.blocks,
+            content=list(result.blocks or []),
             tool_call_id=result.tool_call_id,
             name=tool_call.name,
         )
@@ -336,7 +348,7 @@ class GoogleProvider:
 
 
 try:
-    provider = GoogleProvider()
+    provider: GoogleProvider | None = GoogleProvider()
 except Exception:
     provider = None
 

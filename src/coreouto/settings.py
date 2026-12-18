@@ -120,6 +120,7 @@ def normalize_provider_config(provider_name: str, config: dict[str, Any]) -> dic
         if key == SETTING_REASONING_EFFORT:
             _apply_reasoning_effort(result, provider_name, value)
         else:
+            assert provider_key is not None
             result[provider_key] = value
 
     return result

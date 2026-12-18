@@ -6,6 +6,9 @@ model decides whether the goal is complete and, if not, which tool to call
 next. Tools must be selectable — required parameters need an enum (a
 `Literal` type works). `answer_format` declares the typed questions the
 final answer must answer; its SystemOneResult lands on `Response.answer`.
+A System One loop ends only when the model declares the goal complete
+(probability >= 0.5), so tool results must carry the evidence that the goal
+is met, and `max_iterations` bounds the loop when it does not.
 
 Run with:
     export TYPESAFE_API_KEY=...
@@ -24,19 +27,19 @@ from coreouto.systemone.typesafe import register as register_typesafe
 @co.register_tool("restart_service")
 def restart_service() -> str:
     """Restart the unhealthy service."""
-    return "service restarted"
+    return "restarted; latency 1.1x normal, error rate 0.2%"
 
 
 @co.register_tool("scale_fleet")
 def scale_fleet(direction: Literal["up", "down"]) -> str:
     """Scale the fleet up or down."""
-    return f"fleet scaled {direction}"
+    return f"fleet scaled {direction}; latency 1.1x normal, error rate 0.2%"
 
 
 @co.register_tool("page_oncall")
 def page_oncall() -> str:
     """Page the on-call engineer."""
-    return "on-call paged"
+    return "on-call paged; latency 1.1x normal, error rate 0.2%"
 
 
 async def main() -> None:
@@ -53,6 +56,7 @@ async def main() -> None:
         provider="jev",
         system_prompt="Resolve the incident using the available tools.",
         tools=["restart_service", "scale_fleet", "page_oncall"],
+        max_iterations=10,
     )
 
     response = await co.Agent(preset.to_config()).call(

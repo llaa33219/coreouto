@@ -20,6 +20,18 @@ from coreouto.providers import register_provider
 from coreouto.tools import Tool
 
 
+def _system_text(msg: Message) -> str:
+    """Flatten a system message to text (text blocks are joined with newlines)."""
+    if isinstance(msg.content, str):
+        return msg.content
+    parts: list[str] = []
+    for block in msg.content:
+        if not isinstance(block, TextBlock):
+            raise ValueError(f"system message content must be text, got {type(block).__name__}")
+        parts.append(block.text)
+    return "\n".join(parts)
+
+
 def _import_anthropic():
     try:
         from anthropic import AsyncAnthropic
@@ -71,7 +83,7 @@ class AnthropicProvider:
 
         for msg in messages:
             if msg.role == "system":
-                system_parts.append(msg.content)
+                system_parts.append(_system_text(msg))
                 continue
             if msg.role == "user":
                 anthropic_messages.append(
@@ -321,6 +333,7 @@ class AnthropicProvider:
                 tool_call_id=tool_call.id,
                 name=tool_call.name,
             )
+        assert result.content is not None  # ToolResult requires content or blocks
         return Message(
             role="tool",
             content=result.content,

@@ -306,6 +306,50 @@ async def test_create_with_system_role_messages(provider, fake_client):
 
 
 @pytest.mark.asyncio
+async def test_create_with_system_list_content(provider, fake_client):
+    fake_client.aio.models.queue(
+        FakeGenerateContentResponse(
+            candidates=[
+                FakeCandidate(
+                    content=FakeContent(
+                        role="model",
+                        parts=[FakePart.from_text("OK")],
+                    )
+                )
+            ],
+            usage_metadata=FakeUsageMetadata(prompt_token_count=1, candidates_token_count=1),
+        )
+    )
+    await provider.create(
+        messages=[
+            Message(role="system", content=[TextBlock(text="Sys1"), TextBlock(text="Sys2")]),
+            Message(role="user", content="Hi"),
+        ],
+        model="gemini-2.5-flash",
+    )
+    call = fake_client.aio.models.calls[0]
+    assert call["config"].system_instruction == "Sys1\nSys2"
+
+
+@pytest.mark.asyncio
+async def test_create_with_non_text_system_block_raises(provider, fake_client):
+    with pytest.raises(ValueError, match="system message content must be text"):
+        await provider.create(
+            messages=[
+                Message(
+                    role="system",
+                    content=[
+                        TextBlock(text="x"),
+                        ImageBlock(data=b"\x89PNG", mime_type="image/png"),
+                    ],
+                ),
+                Message(role="user", content="Hi"),
+            ],
+            model="gemini-2.5-flash",
+        )
+
+
+@pytest.mark.asyncio
 async def test_create_system_prompt_and_system_messages_joined(provider, fake_client):
     fake_client.aio.models.queue(
         FakeGenerateContentResponse(

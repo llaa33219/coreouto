@@ -185,11 +185,20 @@ def _invoke_sync_handler(handler: Any, arguments: dict[str, Any]) -> Any:
     return handler(**arguments)
 
 
-def _match_error_rule(exc: Exception, rules: list[ErrorRule]) -> ErrorRule | None:
-    """Find the first rule whose set fields all match the exception."""
+def _get_status_code(exc: Exception) -> int | None:
+    """Return the provider HTTP status, or None if absent or not an int."""
     status_code = getattr(exc, "status_code", None)
     if status_code is None:
         status_code = getattr(exc, "code", None)
+    if status_code is None:
+        status = getattr(exc, "status", None)
+        status_code = status if isinstance(status, int) else None
+    return status_code
+
+
+def _match_error_rule(exc: Exception, rules: list[ErrorRule]) -> ErrorRule | None:
+    """Find the first rule whose set fields all match the exception."""
+    status_code = _get_status_code(exc)
     content = str(exc)
     exc_type_names = {c.__name__ for c in type(exc).__mro__}
     for rule in rules:
@@ -359,9 +368,7 @@ class Agent:
                 if rule is None:
                     raise
 
-                status_code = getattr(exc, "status_code", None)
-                if status_code is None:
-                    status_code = getattr(exc, "code", None)
+                status_code = _get_status_code(exc)
                 error_message = getattr(exc, "message", None) or str(exc)
 
                 if rule.reaction == "retry":
@@ -391,9 +398,7 @@ class Agent:
                             exc = retry_exc
                             if _match_error_rule(retry_exc, error_handling) is not rule:
                                 raise
-                            status_code = getattr(exc, "status_code", None)
-                            if status_code is None:
-                                status_code = getattr(exc, "code", None)
+                            status_code = _get_status_code(exc)
                             error_message = getattr(exc, "message", None) or str(exc)
                     else:
                         raise exc
@@ -502,7 +507,7 @@ class Agent:
                         messages=messages,
                         iterations=iterations,
                     )
-                    stop_reason: StopReason = _classify_finish(cfg.provider, response.stop_reason)
+                    stop_reason = _classify_finish(cfg.provider, response.stop_reason)
                     return Response(
                         content=final_answer,
                         messages=messages,

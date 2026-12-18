@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from typing import Any, Literal
 
 import pytest
@@ -772,6 +773,6 @@ async def test_typesafe_systemone_model_maps_questions_and_answers():
 def test_typesafe_import_error_without_sdk(monkeypatch):
     import coreouto.systemone.typesafe as typesafe_module
 
-    monkeypatch.setattr(typesafe_module, "AsyncTypeSafeClient", None)
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", None)
     with pytest.raises(ImportError, match=r"coreouto\[typesafe\]"):
         typesafe_module.TypeSafeSystemOneModel()

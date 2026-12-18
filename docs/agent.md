@@ -229,7 +229,7 @@ co.register_provider("my-openai", provider)
 
 When `provider.create()` raises, the loop checks each rule in order. A rule matches when **all** of its set fields match the exception:
 
-- `status_code` — compared against `exception.status_code` (openai/anthropic) or `exception.code` (google-genai).
+- `status_code` — compared against `exception.status_code` (openai/anthropic), `exception.code` (google-genai), or `exception.status` (typesafe-sdk).
 - `content_contains` — checked as a substring of `str(exception)`.
 - `exc_type` — matched against the exception's class name or any base class name in its MRO. Use this for errors that carry no status code, e.g. timeouts: `ErrorRule(exc_type="APITimeoutError", reaction="retry", ...)` or the broader `exc_type="TimeoutError"`.
 

@@ -269,6 +269,43 @@ async def test_create_with_system_role_messages(provider, fake_client):
 
 
 @pytest.mark.asyncio
+async def test_create_with_system_list_content(provider, fake_client):
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(input_tokens=1, output_tokens=1),
+        )
+    )
+    await provider.create(
+        messages=[
+            Message(role="system", content=[TextBlock(text="Sys1"), TextBlock(text="Sys2")]),
+            Message(role="user", content="hi"),
+        ],
+        model="claude-3-haiku-20240307",
+    )
+    call = fake_client.messages.calls[0]
+    assert call["system"] == "Sys1\nSys2"
+
+
+@pytest.mark.asyncio
+async def test_create_with_non_text_system_block_raises(provider, fake_client):
+    with pytest.raises(ValueError, match="system message content must be text"):
+        await provider.create(
+            messages=[
+                Message(
+                    role="system",
+                    content=[
+                        TextBlock(text="x"),
+                        ImageBlock(data=b"\x89PNG", mime_type="image/png"),
+                    ],
+                ),
+                Message(role="user", content="hi"),
+            ],
+            model="claude-3-haiku-20240307",
+        )
+
+
+@pytest.mark.asyncio
 async def test_create_with_tools(provider, fake_client):
     fake_client.messages.queue(
         FakeMessage(

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from coreouto._types import LLMResponse, Message, ToolResult, Usage
+from coreouto._types import LLMResponse, Message, TextBlock, ToolResult, Usage
 from coreouto.hooks import (
     AFTER_LLM_CALL,
     AFTER_TOOL_CALL,
@@ -310,7 +310,7 @@ def test_iteration_notification_hook_default_callback_prints(
 def test_tool_usage_collection_hook_records_calls() -> None:
     from coreouto.contrib.hooks import tool_usage_collection_hook
 
-    sink: list[tuple[str, str, bool]] = []
+    sink: list[tuple[str, str | None, bool]] = []
     hook, _ = tool_usage_collection_hook(sink=sink)
     register_hook(AFTER_TOOL_CALL, hook)
 
@@ -326,13 +326,27 @@ def test_tool_usage_collection_hook_records_calls() -> None:
     ]
 
 
+def test_tool_usage_collection_hook_records_block_only_result() -> None:
+    from coreouto.contrib.hooks import tool_usage_collection_hook
+
+    sink: list[tuple[str, str | None, bool]] = []
+    hook, _ = tool_usage_collection_hook(sink=sink)
+    register_hook(AFTER_TOOL_CALL, hook)
+
+    result_blocks = ToolResult(tool_call_id="1", blocks=[TextBlock(text="x")])
+
+    asyncio_run(trigger(AFTER_TOOL_CALL, name="blocks", result=result_blocks))
+
+    assert sink == [("blocks", None, False)]
+
+
 def test_tool_usage_collection_hook_factory_returns_sink() -> None:
     from coreouto.contrib.hooks import tool_usage_collection_hook
 
     _, owned = tool_usage_collection_hook()
     assert isinstance(owned, list)
 
-    external: list[tuple[str, str, bool]] = []
+    external: list[tuple[str, str | None, bool]] = []
     _, returned = tool_usage_collection_hook(sink=external)
     assert returned is external
 

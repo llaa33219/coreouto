@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import types
 from typing import Any
 
@@ -329,7 +330,7 @@ def test_format_tool_result_multimodal_raises() -> None:
 
 
 def test_import_error_when_openai_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(openai_provider, "AsyncOpenAI", None)
+    monkeypatch.setitem(sys.modules, "openai", None)
     with pytest.raises(ImportError, match="pip install coreouto\\[openai\\]"):
         openai_provider.OpenAIProvider(api_key="fake")
 
@@ -496,7 +497,9 @@ def test_timeout_forwarded_to_client(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, **kwargs: Any) -> None:
             captured.update(kwargs)
 
-    monkeypatch.setattr(openai_provider, "AsyncOpenAI", RecordingOpenAI)
+    fake_openai = types.ModuleType("openai")
+    fake_openai.AsyncOpenAI = RecordingOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
     openai_provider.OpenAIProvider(api_key="k", timeout=12.5)
     assert captured["timeout"] == 12.5
 
@@ -508,7 +511,9 @@ def test_timeout_omitted_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, **kwargs: Any) -> None:
             captured.update(kwargs)
 
-    monkeypatch.setattr(openai_provider, "AsyncOpenAI", RecordingOpenAI)
+    fake_openai = types.ModuleType("openai")
+    fake_openai.AsyncOpenAI = RecordingOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
     openai_provider.OpenAIProvider(api_key="k")
     assert "timeout" not in captured
 
@@ -522,7 +527,9 @@ def test_register_forwards_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, **kwargs: Any) -> None:
             captured.update(kwargs)
 
-    monkeypatch.setattr(openai_provider, "AsyncOpenAI", RecordingOpenAI)
+    fake_openai = types.ModuleType("openai")
+    fake_openai.AsyncOpenAI = RecordingOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
     clear_providers()
     openai_provider.register(api_key="k", name="openai-timeout", timeout=7.5)
     assert get_provider("openai-timeout") is not None

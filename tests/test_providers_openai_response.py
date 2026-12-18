@@ -244,6 +244,48 @@ async def test_create_with_system_messages(
     assert call["input"][0]["role"] == "user"
 
 
+async def test_create_with_system_text_blocks(
+    provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
+) -> None:
+    fake_client.responses = FakeResponsesClient(
+        responses=[
+            FakeResponse(
+                output=[
+                    FakeResponseItem(
+                        type="message",
+                        role="assistant",
+                        content=[FakeOutputText(text="Done")],
+                    )
+                ],
+                usage=FakeUsage(input_tokens=4, output_tokens=1),
+            )
+        ]
+    )
+
+    messages = [
+        Message(role="system", content=[TextBlock(text="First"), TextBlock(text="Second")]),
+        Message(role="user", content="Go"),
+    ]
+    await provider.create(messages=messages, model="gpt-4o")
+
+    call = fake_client.responses.calls[0]
+    assert call["instructions"] == "First\nSecond"
+
+
+async def test_create_with_non_text_system_block_raises(
+    provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
+) -> None:
+    messages = [
+        Message(
+            role="system",
+            content=[TextBlock(text="x"), ImageBlock(data=b"\x89PNG", mime_type="image/png")],
+        ),
+        Message(role="user", content="Go"),
+    ]
+    with pytest.raises(ValueError, match="system message content must be text"):
+        await provider.create(messages=messages, model="gpt-4o")
+
+
 async def test_create_with_system_prompt_and_system_messages(
     provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
 ) -> None:

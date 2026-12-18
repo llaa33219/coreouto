@@ -22,19 +22,26 @@ from coreouto.systemone.base import (
     SystemOneResult,
 )
 
-try:
-    from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, Score
-except ImportError:
-    AsyncTypeSafeClient = None
+
+def _import_typesafe() -> Any:
+    """Import the typesafe-sdk module, or raise a helpful ImportError."""
+    try:
+        import typesafe_sdk
+    except ImportError as exc:
+        raise ImportError(
+            "The typesafe-sdk package is required. Install it with: pip install coreouto[typesafe]"
+        ) from exc
+    return typesafe_sdk
 
 
 def _to_sdk_question(question: Question) -> Any:
+    sdk = _import_typesafe()
     if isinstance(question, NoulQuestion):
-        return Noul(instructions=question.instructions)
+        return sdk.Noul(instructions=question.instructions)
     if isinstance(question, ChoiceQuestion):
-        return Choice(instructions=question.instructions, criteria=question.criteria)
+        return sdk.Choice(instructions=question.instructions, criteria=question.criteria)
     if isinstance(question, ScoreQuestion):
-        return Score(instructions=question.instructions, criteria=question.criteria)
+        return sdk.Score(instructions=question.instructions, criteria=question.criteria)
     raise TypeError(f"unsupported question type: {type(question).__name__}")
 
 
@@ -86,7 +93,7 @@ class TypeSafeSystemOneModel:
         self,
         api_key: str | None = None,
         base_url: str | None = None,
-        client: AsyncTypeSafeClient | None = None,
+        client: Any | None = None,
         timeout: float | None = None,
     ) -> None:
         # timeout: per-request timeout in seconds, forwarded to the SDK client.
@@ -94,15 +101,11 @@ class TypeSafeSystemOneModel:
         if client is not None:
             self._client = client
         else:
-            if AsyncTypeSafeClient is None:
-                raise ImportError(
-                    "The typesafe-sdk package is required. "
-                    "Install it with: pip install coreouto[typesafe]"
-                )
+            sdk = _import_typesafe()
             client_kwargs: dict[str, Any] = {"api_key": api_key, "base_url": base_url}
             if timeout is not None:
                 client_kwargs["timeout"] = timeout
-            self._client = AsyncTypeSafeClient(**client_kwargs)
+            self._client = sdk.AsyncTypeSafeClient(**client_kwargs)
 
     async def decide(
         self,

@@ -35,6 +35,18 @@ def _doc_extension(mime_type: str | None) -> str:
     return _MIME_EXTENSIONS.get(mime_type, mime_type.split("/", 1)[-1] or "bin")
 
 
+def _system_text(msg: Message) -> str:
+    """Flatten a system message to text (text blocks are joined with newlines)."""
+    if isinstance(msg.content, str):
+        return msg.content
+    parts: list[str] = []
+    for block in msg.content:
+        if not isinstance(block, TextBlock):
+            raise ValueError(f"system message content must be text, got {type(block).__name__}")
+        parts.append(block.text)
+    return "\n".join(parts)
+
+
 class OpenAIResponseProvider:
     def __init__(
         self,
@@ -92,7 +104,7 @@ class OpenAIResponseProvider:
         responses_input: list[dict[str, Any]] = []
         for msg in messages:
             if msg.role == "system":
-                system_parts.append(msg.content)
+                system_parts.append(_system_text(msg))
                 continue
             if msg.role == "user":
                 responses_input.append(
@@ -346,6 +358,6 @@ def register(
 
 
 try:
-    provider = OpenAIResponseProvider()
+    provider: OpenAIResponseProvider | None = OpenAIResponseProvider()
 except Exception:
     provider = None

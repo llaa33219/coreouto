@@ -5,9 +5,13 @@ on_turn_input (inspect and modify the collected blocks in place), and
 on_goal_complete (intercept the completion declaration before the
 answer-selection phase). Per-turn System One results ride the existing
 after_llm_call event; systemone_collection_hook gathers them for you.
+The screenshot path needs a multimodal System One endpoint (e.g. Clef via
+`TYPESAFE_BASE_URL`); the default TypeSafe Jev endpoint rejects the media
+fields with `400 Invalid request.`.
 
 Run with:
     export TYPESAFE_API_KEY=...
+    export TYPESAFE_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<acct>/ai/v1
     python examples/32_systemone_hooks.py
 """
 
