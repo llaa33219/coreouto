@@ -180,7 +180,7 @@ If you need a concurrency cap, write a hook on `BEFORE_TOOL_CALL` that records s
 | `iterations`     | `int`             | How many LLM calls were made                         |
 | `usage`          | `list[Usage]`     | Token usage per LLM call                             |
 
-Each `Usage` entry has `prompt_tokens`, `completion_tokens`, and `total_tokens`.
+Each `Usage` entry has `prompt_tokens`, `completion_tokens`, and `total_tokens`. `prompt_tokens` is the full prompt size, including any cached tokens the provider read or created. `completion_tokens` counts every generated token, including reasoning (thinking) tokens. `total_tokens` is their sum. An entry is absent from `Response.usage` when the provider reported no usage for that call.
 
 ## `MaxIterationsError`
 

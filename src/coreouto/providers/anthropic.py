@@ -207,10 +207,20 @@ class AnthropicProvider:
                     )
                 )
 
+        # Total input tokens = input_tokens + cache_creation_input_tokens +
+        # cache_read_input_tokens (Anthropic reports cached tokens separately,
+        # so `input_tokens` alone under-counts the prompt). Cache fields are
+        # absent when caching is unused.
+        prompt_tokens = (
+            resp.usage.input_tokens
+            + (getattr(resp.usage, "cache_creation_input_tokens", None) or 0)
+            + (getattr(resp.usage, "cache_read_input_tokens", None) or 0)
+        )
+        completion_tokens = resp.usage.output_tokens
         usage = Usage(
-            prompt_tokens=resp.usage.input_tokens,
-            completion_tokens=resp.usage.output_tokens,
-            total_tokens=resp.usage.input_tokens + resp.usage.output_tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
         )
 
         return LLMResponse(

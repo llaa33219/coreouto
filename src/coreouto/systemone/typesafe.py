@@ -126,6 +126,9 @@ class TypeSafeSystemOneModel:
 
         usage = None
         if resp.usage is not None:
+            # Both counts absent: the endpoint reported no token accounting.
+            if resp.usage.input_tokens is None and resp.usage.output_tokens is None:
+                return SystemOneResult(answers=answers, model=resp.model, usage=None, raw=resp)
             prompt = resp.usage.input_tokens or 0
             completion = resp.usage.output_tokens or 0
             usage = Usage(

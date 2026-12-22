@@ -79,6 +79,8 @@ class FakeUsageMetadata:
     prompt_token_count: int
     candidates_token_count: int
     total_token_count: int = 0
+    thoughts_token_count: int | None = None
+    tool_use_prompt_token_count: int | None = None
 
 
 @dataclass
@@ -251,6 +253,127 @@ async def test_create_simple_user_message(provider, fake_client):
     assert contents[0].role == "user"
     assert len(contents[0].parts) == 1
     assert contents[0].parts[0].text == "Say hello"
+
+
+@pytest.mark.asyncio
+async def test_create_usage_includes_thinking_and_tool_use_prompt_tokens(provider, fake_client):
+    """Thinking tokens count as completion; tool-use-prompt tokens count as prompt."""
+    fake_client.aio.models.queue(
+        FakeGenerateContentResponse(
+            candidates=[
+                FakeCandidate(
+                    content=FakeContent(
+                        role="model",
+                        parts=[FakePart.from_text("Hello, world!")],
+                    )
+                )
+            ],
+            usage_metadata=FakeUsageMetadata(
+                prompt_token_count=2000,
+                candidates_token_count=100,
+                thoughts_token_count=800,
+                tool_use_prompt_token_count=300,
+                # Server-side total intentionally disagrees with the sum of the
+                # fields above; the provider must derive total_tokens itself.
+                total_token_count=99999,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="Say hello")],
+        model="gemini-2.5-pro",
+    )
+    assert result.usage.prompt_tokens == 2300
+    assert result.usage.completion_tokens == 900
+    assert result.usage.total_tokens == 3200
+
+
+@pytest.mark.asyncio
+async def test_create_usage_with_thoughts_only(provider, fake_client):
+    """`thoughts_token_count` adds to completion_tokens on its own."""
+    fake_client.aio.models.queue(
+        FakeGenerateContentResponse(
+            candidates=[
+                FakeCandidate(
+                    content=FakeContent(
+                        role="model",
+                        parts=[FakePart.from_text("ok")],
+                    )
+                )
+            ],
+            usage_metadata=FakeUsageMetadata(
+                prompt_token_count=1000,
+                candidates_token_count=50,
+                thoughts_token_count=450,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="gemini-2.5-pro",
+    )
+    assert result.usage.prompt_tokens == 1000
+    assert result.usage.completion_tokens == 500
+    assert result.usage.total_tokens == 1500
+
+
+@pytest.mark.asyncio
+async def test_create_usage_with_tool_use_prompt_only(provider, fake_client):
+    """`tool_use_prompt_token_count` adds to prompt_tokens on its own."""
+    fake_client.aio.models.queue(
+        FakeGenerateContentResponse(
+            candidates=[
+                FakeCandidate(
+                    content=FakeContent(
+                        role="model",
+                        parts=[FakePart.from_text("ok")],
+                    )
+                )
+            ],
+            usage_metadata=FakeUsageMetadata(
+                prompt_token_count=1000,
+                candidates_token_count=50,
+                tool_use_prompt_token_count=250,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="gemini-3-pro-preview",
+    )
+    assert result.usage.prompt_tokens == 1250
+    assert result.usage.completion_tokens == 50
+    assert result.usage.total_tokens == 1300
+
+
+@pytest.mark.asyncio
+async def test_create_usage_without_optional_token_counts(provider, fake_client):
+    """When thoughts / tool-use-prompt counts are absent, usage is unchanged."""
+    fake_client.aio.models.queue(
+        FakeGenerateContentResponse(
+            candidates=[
+                FakeCandidate(
+                    content=FakeContent(
+                        role="model",
+                        parts=[FakePart.from_text("ok")],
+                    )
+                )
+            ],
+            usage_metadata=FakeUsageMetadata(
+                prompt_token_count=3,
+                candidates_token_count=5,
+                thoughts_token_count=None,
+                tool_use_prompt_token_count=None,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="gemini-2.5-flash",
+    )
+    assert result.usage.prompt_tokens == 3
+    assert result.usage.completion_tokens == 5
+    assert result.usage.total_tokens == 8
 
 
 @pytest.mark.asyncio

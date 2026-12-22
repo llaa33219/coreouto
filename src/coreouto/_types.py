@@ -155,6 +155,14 @@ class ToolResult(BaseModel):
 
 
 class Usage(BaseModel):
+    """Token counts for one provider call, normalised across providers.
+
+    `prompt_tokens` is the full prompt size, including cached tokens
+    (Anthropic cache creation + cache read, Gemini tool-use-prompt tokens).
+    `completion_tokens` includes reasoning / thinking tokens. `total_tokens`
+    is always the sum of the two.
+    """
+
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     prompt_tokens: int

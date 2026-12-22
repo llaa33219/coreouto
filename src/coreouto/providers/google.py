@@ -236,8 +236,16 @@ class GoogleProvider:
         usage = None
         usage_metadata = getattr(response, "usage_metadata", None)
         if usage_metadata is not None:
-            prompt_tokens = getattr(usage_metadata, "prompt_token_count", 0) or 0
-            completion_tokens = getattr(usage_metadata, "candidates_token_count", 0) or 0
+            # Gemini reports thinking and tool-use-prompt tokens in separate
+            # buckets. Its `total_token_count` is NOT reused: Usage requires
+            # total == prompt + completion exactly, so the sum is derived here
+            # and any server-side extra bucket stays out instead of failing.
+            prompt_tokens = (getattr(usage_metadata, "prompt_token_count", 0) or 0) + (
+                getattr(usage_metadata, "tool_use_prompt_token_count", 0) or 0
+            )
+            completion_tokens = (getattr(usage_metadata, "candidates_token_count", 0) or 0) + (
+                getattr(usage_metadata, "thoughts_token_count", 0) or 0
+            )
             usage = Usage(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,

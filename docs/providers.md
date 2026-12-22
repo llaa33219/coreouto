@@ -236,6 +236,15 @@ co.register_agent_preset(
 
 `stream` is a transport-level setting, so it is constructor-only (like `base_url`); it is not part of the normalized `provider_config` keys.
 
+Streamed calls report usage the same way non-streamed calls do, so `LLMResponse.usage` is populated on either path. The OpenAI chat provider requests it by default: when streaming, it sends `stream_options={"include_usage": True}` unless the caller already supplies its own `stream_options`, in which case the caller's value is sent unchanged. To override the default, pass `stream_options` through `provider_passthrough`:
+
+```python
+co.register_agent_preset(
+    "thinker", model="gpt-6.3-astra", provider="openai",
+    provider_passthrough={"stream": True, "stream_options": {"include_usage": False}},
+)
+```
+
 ## Registering a provider
 
 `register_provider` takes a string key and a provider instance:
@@ -358,7 +367,7 @@ print(response.content)  # => "Fusion energy is progressing."
 ### Key details
 
 - `create` is always `async`. It receives the full message list, the model name, resolved tool objects, and the system prompt.
-- Return an `LLMResponse` with `content` (text), `tool_calls` (list of `ToolCall`), and `usage` (token counts).
+- Return an `LLMResponse` with `content` (text), `tool_calls` (list of `ToolCall`), and `usage` (token counts). Map the SDK's full input-token total — including cache-read and cache-creation tokens — into `prompt_tokens`, and reasoning tokens into `completion_tokens` (see [Agent — The `Response` object](agent.md#the-response-object) for the field semantics).
 - `format_assistant_message` turns that response into a `Message` for the conversation history.
 - `format_tool_result` turns a tool execution result into a `Message` for the conversation history.
 - The provider is duck-typed (uses `Protocol`). No base class inheritance required.

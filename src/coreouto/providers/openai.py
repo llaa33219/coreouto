@@ -129,6 +129,11 @@ class OpenAIProvider:
         )
 
         if use_stream:
+            # OpenAI only sends a usage block on a stream when asked; without
+            # this the streamed call reports `usage=None`. A caller-supplied
+            # value (even `{"include_usage": False}`) is left untouched.
+            if "stream_options" not in request_kwargs:
+                request_kwargs["stream_options"] = {"include_usage": True}
             # Low-level create(stream=True), NOT the SDK's .stream() helper.
             # The helper exists for auto-parsing (structured outputs / parsed
             # tool calls) and hard-rejects every tool without `strict: True`

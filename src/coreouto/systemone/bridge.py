@@ -24,6 +24,7 @@ from coreouto._types import (
     TextBlock,
     ToolCall,
     ToolResult,
+    Usage,
     VideoBlock,
 )
 from coreouto.hooks import BEFORE_TURN_INPUT, ON_GOAL_COMPLETE, ON_TURN_INPUT, trigger
@@ -151,6 +152,19 @@ def _coerce_enum_value(selected: str, param_schema: dict[str, Any]) -> Any:
     return selected
 
 
+def _sum_usage(first: Usage | None, second: Usage | None) -> Usage | None:
+    """Add two token usages field-wise; a missing side contributes nothing."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    return Usage(
+        prompt_tokens=first.prompt_tokens + second.prompt_tokens,
+        completion_tokens=first.completion_tokens + second.completion_tokens,
+        total_tokens=first.total_tokens + second.total_tokens,
+    )
+
+
 class SystemOneProvider:
     """Provider protocol implementation backed by a SystemOneModel.
 
@@ -225,7 +239,7 @@ class SystemOneProvider:
                     content=None,
                     tool_calls=[],
                     stop_reason="finish",
-                    usage=final.usage,
+                    usage=_sum_usage(result.usage, final.usage),
                     answer=final,
                     raw=final,
                 )

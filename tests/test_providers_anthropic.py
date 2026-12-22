@@ -37,6 +37,8 @@ class FakeContentBlock:
 class FakeUsage:
     input_tokens: int
     output_tokens: int
+    cache_creation_input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
 
 
 @dataclass
@@ -352,6 +354,98 @@ async def test_create_mixed_response(provider, fake_client):
     assert result.content == "Mixed"
     assert len(result.tool_calls) == 1
     assert result.tool_calls[0] == ToolCall(id="tu_3", name="foo", arguments={"bar": 1})
+
+
+@pytest.mark.asyncio
+async def test_create_usage_includes_cache_tokens(provider, fake_client):
+    """`prompt_tokens` is the full prompt size: input + cache creation + cache read."""
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(
+                input_tokens=1000,
+                output_tokens=50,
+                cache_creation_input_tokens=500,
+                cache_read_input_tokens=9000,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="claude-sonnet-4-6",
+    )
+    assert result.usage.prompt_tokens == 10500
+    assert result.usage.completion_tokens == 50
+    assert result.usage.total_tokens == 10550
+
+
+@pytest.mark.asyncio
+async def test_create_usage_with_cache_read_only(provider, fake_client):
+    """A cache hit reports most of the prompt in `cache_read_input_tokens`."""
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(
+                input_tokens=10,
+                output_tokens=5,
+                cache_creation_input_tokens=0,
+                cache_read_input_tokens=990,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="claude-sonnet-4-6",
+    )
+    assert result.usage.prompt_tokens == 1000
+    assert result.usage.completion_tokens == 5
+    assert result.usage.total_tokens == 1005
+
+
+@pytest.mark.asyncio
+async def test_create_usage_with_cache_creation_only(provider, fake_client):
+    """A first write to the cache reports tokens in `cache_creation_input_tokens`."""
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(
+                input_tokens=20,
+                output_tokens=5,
+                cache_creation_input_tokens=980,
+                cache_read_input_tokens=0,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="claude-sonnet-4-6",
+    )
+    assert result.usage.prompt_tokens == 1000
+    assert result.usage.completion_tokens == 5
+    assert result.usage.total_tokens == 1005
+
+
+@pytest.mark.asyncio
+async def test_create_usage_without_cache_tokens(provider, fake_client):
+    """With no caching, both cache fields are absent and usage is unchanged."""
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(
+                input_tokens=7,
+                output_tokens=3,
+                cache_creation_input_tokens=0,
+                cache_read_input_tokens=0,
+            ),
+        )
+    )
+    result = await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="claude-sonnet-4-6",
+    )
+    assert result.usage.prompt_tokens == 7
+    assert result.usage.completion_tokens == 3
+    assert result.usage.total_tokens == 10
 
 
 def test_format_assistant_message_text_only(provider):

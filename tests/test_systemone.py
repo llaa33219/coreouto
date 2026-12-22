@@ -10,6 +10,7 @@ from typing import Any, Literal
 import pytest
 
 from coreouto import Agent, AgentConfig, Response, agent_as_tool, register_agent_preset
+from coreouto._types import Usage
 from coreouto.agent import MaxIterationsError
 from coreouto.providers import clear_providers, register_provider
 from coreouto.systemone import (
@@ -286,6 +287,39 @@ async def test_answer_format_runs_answer_selection_after_goal_complete():
     assert response.answer.answers["verdict"].choice == "healthy"
     assert set(dm.calls[1]["questions"]) == {"verdict"}
     assert dm.calls[1]["state"]["goal"]  # the answer phase sees the full state
+
+
+async def test_answer_format_usage_sums_goal_check_and_answer_calls():
+    @register_tool("get_status")
+    def get_status() -> str:
+        """Get the deployment status."""
+        return "all green"
+
+    dm = MockSystemOneModel(
+        [
+            _iteration_result(0.99, "get_status").model_copy(
+                update={"usage": Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15)}
+            ),
+            SystemOneResult(
+                answers={"verdict": _choice("healthy")},
+                usage=Usage(prompt_tokens=3, completion_tokens=2, total_tokens=5),
+            ),
+        ]
+    )
+    agent = _make_agent(dm, tools=["get_status"])
+    response = await agent.call(
+        "verdict?",
+        answer_format={
+            "verdict": ChoiceQuestion(
+                instructions="final verdict", criteria={"healthy": "h", "broken": "b"}
+            )
+        },
+    )
+
+    assert len(response.usage) == 1  # one LLMResponse → one summed entry
+    assert response.usage[0].prompt_tokens == 13
+    assert response.usage[0].completion_tokens == 7
+    assert response.usage[0].total_tokens == 20
 
 
 async def test_single_answer_mode_skips_goal_detection():
@@ -768,6 +802,27 @@ async def test_typesafe_systemone_model_maps_questions_and_answers():
     assert result.usage is not None
     assert result.usage.total_tokens == 15
     assert result.model == "jev-1.13.0"
+
+
+async def test_typesafe_usage_with_no_token_counts_is_none():
+    ts = pytest.importorskip("typesafe_sdk")
+    from coreouto.systemone.typesafe import TypeSafeSystemOneModel
+
+    class FakeClient:
+        async def system_one(self, state, questions, *, model=None, **kwargs):
+            return ts.SystemOneResponse(
+                model="jev-1.13.0",
+                usage=ts.Usage(input_tokens=None, output_tokens=None),
+                answers={"n": ts.NoulAnswer(type="noul", noul=0.7)},
+            )
+
+    dm = TypeSafeSystemOneModel(client=FakeClient())
+    result = await dm.decide(
+        "state", questions={"n": NoulQuestion(instructions="?")}, model="jev-latest"
+    )
+
+    assert result.answers["n"].noul == 0.7  # answers still map
+    assert result.usage is None  # no fabricated zero-usage
 
 
 def test_typesafe_import_error_without_sdk(monkeypatch):

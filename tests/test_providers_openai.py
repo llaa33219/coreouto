@@ -362,6 +362,55 @@ async def test_stream_true_routes_to_streaming_path() -> None:
 
 
 @pytest.mark.asyncio
+async def test_stream_requests_usage_by_default() -> None:
+    """OpenAI only sends usage on a stream when `stream_options.include_usage` is set."""
+    fake = FakeAsyncOpenAI(None)
+    fake.chat.completions.stream_chunks = [_chunk("ok", finish_reason="stop")]
+    provider = openai_provider.OpenAIProvider(client=fake, stream=True)
+    await provider.create(messages=[Message(role="user", content="hi")], model="gpt-4")
+    assert fake.chat.completions.stream_calls[0]["stream_options"] == {"include_usage": True}
+
+
+@pytest.mark.asyncio
+async def test_stream_caller_supplied_stream_options_win() -> None:
+    """A caller's `stream_options` is forwarded untouched, even opting out of usage."""
+    fake = FakeAsyncOpenAI(None)
+    fake.chat.completions.stream_chunks = [_chunk("ok", finish_reason="stop")]
+    provider = openai_provider.OpenAIProvider(client=fake, stream=True)
+    await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="gpt-4",
+        stream_options={"include_usage": False},
+    )
+    assert fake.chat.completions.stream_calls[0]["stream_options"] == {"include_usage": False}
+
+
+@pytest.mark.asyncio
+async def test_non_stream_call_sends_no_stream_options() -> None:
+    """The default is only added for streaming; a plain call stays untouched."""
+    fake = FakeAsyncOpenAI(
+        _text_response("ok", {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+    )
+    provider = openai_provider.OpenAIProvider(client=fake)
+    await provider.create(messages=[Message(role="user", content="hi")], model="gpt-4")
+    assert "stream_options" not in fake.chat.completions.calls[0]
+
+
+@pytest.mark.asyncio
+async def test_stream_captures_usage_from_trailing_chunk() -> None:
+    """The usage-bearing final chunk (empty choices) is surfaced as `Usage`."""
+    fake = FakeAsyncOpenAI(None)
+    fake.chat.completions.stream_chunks = [
+        _chunk("streamed", finish_reason="stop"),
+        _chunk(usage=_usage(11, 4)),
+    ]
+    provider = openai_provider.OpenAIProvider(client=fake, stream=True)
+    result = await provider.create(messages=[Message(role="user", content="hi")], model="gpt-4")
+    assert result.content == "streamed"
+    assert result.usage == Usage(prompt_tokens=11, completion_tokens=4, total_tokens=15)
+
+
+@pytest.mark.asyncio
 async def test_stream_per_call_override_enables_streaming() -> None:
     fake = FakeAsyncOpenAI(None)
     fake.chat.completions.stream_chunks = [_chunk("ok", finish_reason="stop")]
