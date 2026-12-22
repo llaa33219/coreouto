@@ -26,6 +26,7 @@ from coreouto.hooks import (
     BEFORE_LLM_CALL,
     BEFORE_PROVIDER_CALL,
     BEFORE_TOOL_CALL,
+    ON_COUNT_TOKENS,
     ON_FINISH,
     ON_ITERATION,
     ON_PROVIDER_ERROR,
@@ -262,6 +263,9 @@ async def _resolve_provider_settings(
     list (filter it in place), and `model` is replaced by writing
     `settings["model"]`. The returned dict is what the loop splats into
     `provider.create()`, so every mutation is what the provider sees.
+    `ON_COUNT_TOKENS` then fires with the same live objects plus `provider`
+    itself, so a hook may call `provider.count_tokens(...)` — coreouto never
+    counts on its own.
     """
     normalized = normalize_provider_config(cfg.provider, cfg.provider_config)
     merged = {**normalized, **cfg.provider_passthrough}
@@ -293,6 +297,20 @@ async def _resolve_provider_settings(
     )
     await trigger(
         BEFORE_PROVIDER_CALL,
+        messages=messages,
+        model=model,
+        tools=tools,
+        settings=settings,
+    )
+    # ON_COUNT_TOKENS: the one point where a caller may count tokens through
+    # the provider's own API (`provider.count_tokens` is optional; discover it
+    # with getattr). coreouto itself never makes a counting request — the hook
+    # decides whether and what to count (the live `messages`, or a copy with a
+    # hypothetical next turn appended). Fires once per iteration, not on
+    # retries, and before the provider is called.
+    await trigger(
+        ON_COUNT_TOKENS,
+        provider=provider,
         messages=messages,
         model=model,
         tools=tools,

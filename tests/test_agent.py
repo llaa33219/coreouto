@@ -21,6 +21,7 @@ from coreouto.hooks import (
     BEFORE_LLM_CALL,
     BEFORE_PROVIDER_CALL,
     BEFORE_TOOL_CALL,
+    ON_COUNT_TOKENS,
     ON_FINISH,
     ON_ITERATION,
     ON_PROVIDER_ERROR,
@@ -473,6 +474,208 @@ async def test_provider_settings_hook_exception_propagates(event: str):
         await agent.call("hello")
     # The provider was never reached.
     assert provider.calls == []
+
+
+async def test_on_count_tokens_fires_once_per_iteration_with_live_objects():
+    """ON_COUNT_TOKENS fires after BEFORE_PROVIDER_CALL, before the provider
+    call, once per iteration, handing the hook the LIVE objects."""
+    order: list[str] = []
+    seen: list[dict[str, Any]] = []
+
+    register_hook(BEFORE_PROVIDER_CALL, lambda **kw: order.append("before_provider_call"))
+    register_hook(AFTER_LLM_CALL, lambda **kw: order.append("after_llm_call"))
+
+    def hook(*, provider, messages, model, tools, settings, **_kw) -> None:
+        order.append("on_count_tokens")
+        seen.append(
+            {
+                "provider": provider,
+                "messages": messages,  # the live list, kept for the identity check
+                "roles_at_fire_time": [
+                    m.role for m in messages
+                ],  # snapshot: the loop appends later
+                "model": model,
+                "tools": tools,
+                "settings": settings,
+            }
+        )
+        # Acts only by mutating what it was handed (trigger() discards returns).
+        # Liveness proof for `messages`: append a marker the provider must receive.
+        messages.append(Message(role="user", content="marker-from-count-hook"))
+        settings["temperature"] = 0.25
+
+    register_hook(ON_COUNT_TOKENS, hook)
+
+    @register_tool("echo")
+    def echo(msg: str) -> str:
+        return f"echo: {msg}"
+
+    provider = MockProvider()
+    provider.queue(
+        MockLLMResponse(tool_calls=[{"id": "tc1", "name": "echo", "arguments": {"msg": "hi"}}])
+    )
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock", tools=["echo"]))
+    await agent.call("hello")
+
+    # Ordering: after before_provider_call, before the provider call (after_llm_call).
+    assert order == [
+        "before_provider_call",
+        "on_count_tokens",
+        "after_llm_call",
+        "before_provider_call",
+        "on_count_tokens",
+        "after_llm_call",
+    ]
+    assert len(provider.calls) == 2
+    assert len(seen) == 2
+
+    first = seen[0]
+    assert first["provider"] is provider
+    assert first["model"] == "m"
+    assert [t.name for t in first["tools"]] == ["echo"]
+    # `messages` is the live list: the marker appended in the hook reached the provider.
+    assert first["roles_at_fire_time"] == ["system", "user"]  # what the hook saw when it fired
+    assert [m.role for m in provider.calls[0]["messages"]] == ["system", "user", "user"]
+    assert provider.calls[0]["messages"][-1].content == "marker-from-count-hook"
+    # `settings` is the live dict: the mutation reached the provider.
+    assert provider.calls[0]["kwargs"]["temperature"] == 0.25
+    assert provider.calls[1]["kwargs"]["temperature"] == 0.25
+    # Second iteration saw the transcript with the assistant + tool result appended.
+    # (The marker stays in the live transcript, so iteration 2 sees it too.)
+    assert seen[1]["roles_at_fire_time"] == ["system", "user", "user", "assistant", "tool"]
+
+
+async def test_on_count_tokens_hook_can_await_provider_count_tokens():
+    """A hook may call `await provider.count_tokens(...)` on any message list
+    (the live one, or a copy with a hypothetical next turn) and get the
+    provider's number back."""
+    counted: list[dict[str, Any]] = []
+
+    class CountingProvider(MockProvider):
+        async def count_tokens(self, messages, *, model, tools=None, system_prompt=None, **kwargs):
+            counted.append(
+                {"messages": list(messages), "model": model, "n_tools": len(tools or [])}
+            )
+            return 1234
+
+    provider = CountingProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+
+    async def hook(*, provider, messages, model, tools, **_kw) -> None:
+        count_fn = getattr(provider, "count_tokens", None)
+        assert count_fn is not None  # optional method, discovered with getattr
+        live = await count_fn(messages, model=model, tools=tools)
+        # A hypothetical next turn: pass a copy with one more message appended.
+        hypothetical = await count_fn(
+            [*messages, Message(role="user", content="and what about this?")],
+            model=model,
+            tools=tools,
+        )
+        counted[-1]["results"] = [live, hypothetical]
+
+    register_hook(ON_COUNT_TOKENS, hook)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+    await agent.call("hello")
+
+    assert counted[0]["model"] == "m"
+    assert [m.role for m in counted[0]["messages"]] == ["system", "user"]
+    assert len(counted[1]["messages"]) == 3  # the hypothetical turn was counted
+    assert counted[-1]["results"] == [1234, 1234]
+
+
+async def test_on_count_tokens_noop_hook_makes_no_counting_request():
+    """coreouto never counts on its own: a hook that does nothing must not
+    trigger any counting request."""
+    counting_calls: list[dict[str, Any]] = []
+
+    class GuardedProvider(MockProvider):
+        async def count_tokens(self, *args: Any, **kwargs: Any) -> int:
+            counting_calls.append({"args": args, "kwargs": kwargs})
+            raise AssertionError("count_tokens must not be called unless a hook asks")
+
+    provider = GuardedProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    register_hook(ON_COUNT_TOKENS, lambda **kw: None)  # registered, but does nothing
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+    response = await agent.call("hello")
+
+    assert response.content == "done"
+    assert counting_calls == []
+    assert len(provider.calls) == 1
+
+
+async def test_on_count_tokens_hook_exception_propagates_and_provider_is_never_called():
+    def bad_hook(**kwargs: object) -> None:
+        raise ValueError("count hook exploded")
+
+    register_hook(ON_COUNT_TOKENS, bad_hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+
+    with pytest.raises(ValueError, match="count hook exploded"):
+        await agent.call("hello")
+    # The provider was never reached.
+    assert provider.calls == []
+
+
+async def test_on_count_tokens_does_not_refire_on_error_rule_retry():
+    """Like the other per-iteration events: once per iteration, not per retry."""
+    fired: list[int] = []
+
+    def hook(**kwargs: object) -> None:
+        fired.append(1)
+
+    register_hook(ON_COUNT_TOKENS, hook)
+
+    inner = MockProvider()
+    inner.queue(_terminate_response("done"))
+
+    create_calls: list[int] = []
+
+    class FlakyProvider:
+        def __init__(self) -> None:
+            self._fail_once = True
+            self.error_handling = [
+                ErrorRule(status_code=503, reaction="retry", message="retrying", retry_after=0)
+            ]
+
+        async def create(
+            self,
+            messages: list[Any],
+            *,
+            model: str,
+            tools: list[Any] | None = None,
+            system_prompt: str | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            create_calls.append(1)
+            if self._fail_once:
+                self._fail_once = False
+                raise _TransientError()
+            return await inner.create(
+                messages, model=model, tools=tools, system_prompt=system_prompt, **kwargs
+            )
+
+        def format_assistant_message(self, response: Any) -> Any:
+            return inner.format_assistant_message(response)
+
+        def format_tool_result(self, tool_call: Any, result: Any) -> Any:
+            return inner.format_tool_result(tool_call, result)
+
+    register_provider("mock", FlakyProvider())
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+    response = await agent.call("hello")
+
+    assert response.content == "done"
+    # The provider was called twice (failure + retry); the event fired once.
+    assert len(create_calls) == 2
+    assert fired == [1]
 
 
 @pytest.mark.parametrize("key", ["model", "tools", "messages"])

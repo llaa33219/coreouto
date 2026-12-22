@@ -2,13 +2,14 @@
 
 Hooks let you inject behavior at specific points in the agent loop without modifying the core. Register a function for an event and it fires every time that event occurs.
 
-## The thirteen events
+## The fourteen events
 
 | Event              | When it fires                        | Keyword arguments                                      |
 |--------------------|--------------------------------------|--------------------------------------------------------|
 | `before_llm_call`  | Before each LLM request              | `messages`, `model`, `tools`                           |
 | `on_provider_settings` | After the provider settings are fully resolved, before the call (read-only) | `messages`, `model`, `tools`, `settings` |
 | `before_provider_call` | Once per loop iteration, before that iteration's first `provider.create()` call (live, mutable) | `messages`, `model`, `tools`, `settings` |
+| `on_count_tokens` | Once per loop iteration, right after `before_provider_call` and before the call (live, mutable) | `provider`, `messages`, `model`, `tools`, `settings` |
 | `after_llm_call`   | After each LLM response              | `response`, `messages`                                 |
 | `on_stream_text`   | For each text fragment during streaming | `text`, `messages`, `model`                         |
 | `on_stream_thinking` | For each reasoning fragment during streaming | `text`, `messages`, `model`                     |
@@ -54,6 +55,29 @@ def audit_settings(*, model, settings, **kwargs):
 
 co.register_hook(co.ON_PROVIDER_SETTINGS, audit_settings)
 ```
+
+### The on_count_tokens event
+
+Fires once per loop iteration, immediately after `before_provider_call` and before that iteration's first `provider.create()` call. It hands a hook the same live objects as `before_provider_call` — `messages`, `model`, `tools`, `settings` — plus the `provider` object itself, so the hook can count tokens through the provider's **own** counting API:
+
+```python
+async def budget_check(*, provider, messages, model, tools, settings, **kwargs):
+    count = getattr(provider, "count_tokens", None)
+    if count is None:
+        return  # this provider has no counting API (Chat Completions)
+    # The live history as it is about to be sent...
+    now = await count(messages, model=model, tools=tools)
+    # ...or any other list: a hypothetical next turn, sized before it exists.
+    nxt = await count([*messages, Message(role="user", content="...")], model=model)
+    settings["max_tokens"] = min(settings.get("max_tokens", 4096), WINDOW - now)
+
+co.register_hook(co.ON_COUNT_TOKENS, budget_check)
+```
+
+- `provider.count_tokens(messages, *, model, tools=None, system_prompt=None, **kwargs)` is an **optional** method — deliberately not part of the 3-method `Provider` protocol — so always discover it with `getattr(provider, "count_tokens", None)`. It measures exactly what `provider.create()` would send (the same message builder) and returns the server's input-token count as an `int` (`None` if the server returns none). It accepts any message list, which is what lets a hook size a hypothetical turn.
+- **coreouto never counts tokens on its own.** The event only hands the hook the objects; whether to count, when, and what (the current history, the next turn, or nothing at all) is entirely the caller's decision. A hook that does nothing costs no request.
+- Like the other per-iteration events it fires **once per iteration, not per retry**, and an exception raised in the hook propagates out of `Agent.call()` before the provider is called.
+- It exists on `anthropic`, `openai-response` and `google`. **OpenAI Chat Completions (`openai`) has no counting API**, so `count_tokens` is absent there and `getattr` returns `None` — fall back to an estimate or use the `openai-response` provider if you need exact counts.
 
 ## System One provider events
 
@@ -386,6 +410,7 @@ co.AFTER_TOOL_CALL   # "after_tool_call"
 co.ON_ITERATION      # "on_iteration"
 co.ON_FINISH         # "on_finish"
 co.ON_USER_INJECTION # "on_user_injection"
+co.ON_COUNT_TOKENS    # "on_count_tokens"
 co.ON_PROVIDER_ERROR  # "on_provider_error"
 co.BEFORE_TURN_INPUT  # "before_turn_input"
 co.ON_TURN_INPUT      # "on_turn_input"

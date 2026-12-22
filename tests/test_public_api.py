@@ -28,6 +28,7 @@ _EXPECTED_NAMES = [
     "Message",
     "NoulAnswer",
     "NoulQuestion",
+    "ON_COUNT_TOKENS",
     "ON_FINISH",
     "ON_GOAL_COMPLETE",
     "ON_ITERATION",
@@ -120,6 +121,7 @@ def test_hook_constants_are_strings():
         coreouto.ON_ITERATION,
         coreouto.ON_FINISH,
         coreouto.ON_USER_INJECTION,
+        coreouto.ON_COUNT_TOKENS,
     ):
         assert isinstance(const, str)
 

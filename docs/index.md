@@ -50,7 +50,7 @@ pip install coreouto[all]
 - [Providers](providers.md) -- built-in providers, custom providers, the 3-method protocol
 - [Tools](tools.md) -- `@register_tool`, type hints to JSON Schema, class-based tools
 - [Presets](presets.md) -- named agent configurations, `register_agent_preset`, `to_config()`
-- [Hooks](hooks.md) -- the 16 hook events, ordering, contrib hooks, writing your own
+- [Hooks](hooks.md) -- the 17 hook events, ordering, contrib hooks, writing your own
 - [Multi-agent](multi-agent.md) -- `agent_as_tool`, delegation patterns, message isolation
 - [System One models](systemone.md) -- System One-driven loops, `SystemOneProvider`, `answer_format`
 - [System prompts](prompts.md) -- the default system prompt, writing your own, provider interaction

@@ -95,4 +95,4 @@ See [Providers — Writing a custom provider](providers.md#writing-a-custom-prov
 - [Agent — `AgentConfig` fields](agent.md#agentconfig-fields) — the `system_prompt` field
 - [Presets — `system_prompt` parameter](presets.md#registering-a-preset) — registering presets with a system prompt
 - [Multi-agent — Message isolation](multi-agent.md#message-isolation) — child agents each start with their own system prompt
-- [Hooks — `on_user_injection`](hooks.md#the-thirteen-events) — injecting user messages into a running loop
+- [Hooks — `on_user_injection`](hooks.md#the-fourteen-events) — injecting user messages into a running loop

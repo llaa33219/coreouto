@@ -89,15 +89,17 @@ class GoogleProvider:
         self._stream = stream
         self.error_handling = error_handling
 
-    async def create(
+    def _build_request(
         self,
         messages: list[Message],
         *,
-        model: str,
-        tools: list[Tool] | None = None,
-        system_prompt: str | None = None,
-        **kwargs: Any,
-    ) -> LLMResponse:
+        tools: list[Tool] | None,
+        system_prompt: str | None,
+    ) -> tuple[list[Any], str | None, dict[str, Any]]:
+        """Contents, system instruction and config keyword arguments for one request.
+
+        Shared by `create()` and `count_tokens()` so the two cannot drift.
+        """
         system_parts: list[str] = []
         if system_prompt:
             system_parts.append(system_prompt)
@@ -183,6 +185,21 @@ class GoogleProvider:
                 for t in tools
             ]
             config_kwargs["tools"] = [types.Tool(function_declarations=declarations)]
+        return conversation, system_instruction, config_kwargs
+
+    async def create(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        tools: list[Tool] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        conversation, _system_instruction, config_kwargs = self._build_request(
+            messages, tools=tools, system_prompt=system_prompt
+        )
+
         config = types.GenerateContentConfig(**config_kwargs) if config_kwargs else None
 
         call_kwargs: dict[str, Any] = {"model": model, "contents": conversation}
@@ -266,6 +283,31 @@ class GoogleProvider:
             thinking="".join(thinking_parts) if thinking_parts else None,
             raw=response,
         )
+
+    async def count_tokens(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        tools: list[Tool] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> int | None:
+        """Input tokens of `messages` per the Gemini countTokens API.
+
+        Measures exactly what `create()` would send (same wire builder). Only a
+        caller invokes this — coreouto never counts tokens on its own.
+        """
+        conversation, _system_instruction, config_kwargs = self._build_request(
+            messages, tools=tools, system_prompt=system_prompt
+        )
+        config = types.CountTokensConfig(**config_kwargs) if config_kwargs else None
+        call_kwargs: dict[str, Any] = {"model": model, "contents": conversation}
+        if config is not None:
+            call_kwargs["config"] = config
+        call_kwargs.update(kwargs)
+        resp = await self._aio.models.count_tokens(**call_kwargs)
+        return resp.total_tokens
 
     def format_assistant_message(self, response: LLMResponse) -> Message:
         tool_calls = None

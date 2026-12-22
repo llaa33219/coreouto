@@ -120,15 +120,17 @@ class OpenAIResponseProvider:
         self._client = AsyncOpenAI(**client_kwargs)
         return self._client
 
-    async def create(
+    def _build_request(
         self,
         messages: list[Message],
         *,
-        model: str,
-        tools: list[Tool] | None = None,
-        system_prompt: str | None = None,
-        **kwargs: Any,
-    ) -> LLMResponse:
+        tools: list[Tool] | None,
+        system_prompt: str | None,
+    ) -> tuple[list[dict[str, Any]], str | None, list[dict[str, Any]] | None]:
+        """Input items, instructions and tools for one request.
+
+        Shared by `create()` and `count_tokens()` so the two cannot drift.
+        """
         system_parts: list[str] = []
         if system_prompt:
             system_parts.append(system_prompt)
@@ -224,6 +226,20 @@ class OpenAIResponseProvider:
                 }
                 for tool in tools
             ]
+        return responses_input, system_str, responses_tools
+
+    async def create(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        tools: list[Tool] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        responses_input, system_str, responses_tools = self._build_request(
+            messages, tools=tools, system_prompt=system_prompt
+        )
 
         client = self._get_client()
         use_stream = kwargs.pop("stream", self._stream)
@@ -303,6 +319,33 @@ class OpenAIResponseProvider:
             thinking="".join(thinking_parts) if thinking_parts else None,
             raw=resp,
         )
+
+    async def count_tokens(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        tools: list[Tool] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> int | None:
+        """Input tokens of `messages` per the Responses API input-tokens count.
+
+        Measures exactly what `create()` would send (same wire builder). Only a
+        caller invokes this — coreouto never counts tokens on its own.
+        """
+        responses_input, instructions, responses_tools = self._build_request(
+            messages, tools=tools, system_prompt=system_prompt
+        )
+        client = self._get_client()
+        resp = await client.responses.input_tokens.count(
+            model=model,
+            input=responses_input,
+            instructions=instructions,
+            tools=responses_tools if responses_tools else None,
+            **kwargs,
+        )
+        return resp.input_tokens
 
     def format_assistant_message(self, response: LLMResponse) -> Message:
         tool_calls = None

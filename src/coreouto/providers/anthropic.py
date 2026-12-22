@@ -129,15 +129,17 @@ class AnthropicProvider:
         self._stream = stream
         self.error_handling = error_handling
 
-    async def create(
+    def _build_request(
         self,
         messages: list[Message],
         *,
-        model: str,
-        tools: list[Tool] | None = None,
-        system_prompt: str | None = None,
-        **kwargs: Any,
-    ) -> LLMResponse:
+        tools: list[Tool] | None,
+        system_prompt: str | None,
+    ) -> tuple[list[dict[str, Any]], str | None, list[dict[str, Any]]]:
+        """Wire messages, system string and tools for one request.
+
+        Shared by `create()` and `count_tokens()` so the two cannot drift.
+        """
         system_parts: list[str] = []
         anthropic_messages: list[dict[str, Any]] = []
 
@@ -219,6 +221,20 @@ class AnthropicProvider:
             }
             for tool in (tools or [])
         ]
+        return anthropic_messages, system_str, anthropic_tools
+
+    async def create(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        tools: list[Tool] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        anthropic_messages, system_str, anthropic_tools = self._build_request(
+            messages, tools=tools, system_prompt=system_prompt
+        )
 
         max_tokens = kwargs.pop("max_tokens", 1024)
         use_stream = kwargs.pop("stream", self._stream)
@@ -291,6 +307,33 @@ class AnthropicProvider:
             thinking="".join(thinking_parts) if thinking_parts else None,
             raw=resp,
         )
+
+    async def count_tokens(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        tools: list[Tool] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> int | None:
+        """Input tokens of `messages` per Anthropic's token counting API.
+
+        Measures exactly what `create()` would send (same wire builder). Only a
+        caller invokes this — coreouto never counts tokens on its own.
+        """
+        anthropic_messages, system_str, anthropic_tools = self._build_request(
+            messages, tools=tools, system_prompt=system_prompt
+        )
+        request_kwargs: dict[str, Any] = {"model": model, "messages": anthropic_messages}
+        # count_tokens has no Optional for these: omit rather than send null.
+        if system_str is not None:
+            request_kwargs["system"] = system_str
+        if anthropic_tools:
+            request_kwargs["tools"] = anthropic_tools
+        request_kwargs.update(kwargs)
+        resp = await self._client.messages.count_tokens(**request_kwargs)
+        return resp.input_tokens
 
     def format_assistant_message(self, response: LLMResponse) -> Message:
         tool_calls = list(response.tool_calls) if response.tool_calls else None

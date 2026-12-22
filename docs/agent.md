@@ -333,11 +333,12 @@ The `on_iteration` hook fires every iteration with the full `LLMResponse`, so `r
 
 ## Hooks during the loop
 
-Thirteen hook events fire during the loop. See [Hooks](hooks.md) for details:
+Fourteen hook events fire during the loop. See [Hooks](hooks.md) for details:
 
 - `before_llm_call` -- before each LLM request
 - `on_provider_settings` -- after the provider settings are fully resolved, before the call (read-only)
 - `before_provider_call` -- once per loop iteration, before that iteration's first `provider.create()` call (live, mutable)
+- `on_count_tokens` -- once per loop iteration, right after `before_provider_call` and before the call (live, mutable)
 - `after_llm_call` -- after each LLM response
 - `on_stream_text` -- for each text fragment during streaming
 - `on_stream_thinking` -- for each reasoning fragment during streaming

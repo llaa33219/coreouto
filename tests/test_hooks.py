@@ -10,6 +10,7 @@ from coreouto.hooks import (
     BEFORE_LLM_CALL,
     BEFORE_PROVIDER_CALL,
     BEFORE_TOOL_CALL,
+    ON_COUNT_TOKENS,
     ON_FINISH,
     ON_ITERATION,
     ON_PROVIDER_SETTINGS,
@@ -32,6 +33,7 @@ def test_event_constants_exist_as_strings() -> None:
     assert isinstance(BEFORE_TOOL_CALL, str)
     assert isinstance(AFTER_TOOL_CALL, str)
     assert isinstance(ON_ITERATION, str)
+    assert isinstance(ON_COUNT_TOKENS, str)
     assert isinstance(ON_FINISH, str)
     assert isinstance(ON_USER_INJECTION, str)
     assert isinstance(ON_STREAM_TEXT, str)
@@ -48,6 +50,7 @@ def test_event_constants_unique() -> None:
         BEFORE_TOOL_CALL,
         AFTER_TOOL_CALL,
         ON_ITERATION,
+        ON_COUNT_TOKENS,
         ON_FINISH,
         ON_USER_INJECTION,
         ON_STREAM_TEXT,

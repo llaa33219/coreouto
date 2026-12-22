@@ -13,10 +13,11 @@ Claude 4.5+ accepts the request but stops with
 got no answer — and earlier models reject it outright. Either way the turn
 is lost.
 
-The fix is a `BEFORE_PROVIDER_CALL` hook. It fires once per loop iteration
+The fix is an `ON_COUNT_TOKENS` hook. It fires once per loop iteration
 BEFORE that iteration's first `provider.create()` call and hands the hook
-the LIVE `settings` dict (the exact kwargs the provider is about to receive)
-and the LIVE `messages` list. The hook measures the prompt and clamps
+the LIVE `settings` dict (the exact kwargs the provider is about to receive),
+the LIVE `messages` list, and the `provider` itself so it can be asked to
+count. The hook measures the prompt and clamps
 `settings["max_tokens"]` in place to `context_window - input_tokens`, so the
 sum can never exceed the window. `trigger()` discards return values — a hook
 can only act by mutating what it was handed.
@@ -47,11 +48,17 @@ https://platform.claude.com/docs/en/build-with-claude/context-windows):
     sending a request.
 Both outcomes waste the turn; clamping `max_tokens` avoids both.
 
-Token counting here is a deterministic local estimator (a fixed tokens-per-
-character ratio, no tokenizer) so the example runs offline with identical
-numbers on every run. A real app should use the provider's counting API
-(Anthropic: `client.messages.count_tokens`) or a real tokenizer — the hook's
-shape does not change, only the `count_tokens` function.
+The hook asks the PROVIDER to count — `await provider.count_tokens(...)` — so
+what it measures is whatever the provider's own counting API returns (on a
+real provider, the server's count of exactly what `create()` would send).
+coreouto itself never counts on its own; a hook decides when to ask.
+
+The mock provider here counts with a deterministic local estimator (a fixed
+tokens-per-character ratio, no tokenizer) so the example runs offline with
+identical numbers on every run. A real provider (Anthropic, OpenAI Responses,
+Gemini) returns its own count through the same method — the hook's shape does
+change. (OpenAI Chat Completions has no counting API: `count_tokens` is absent
+there and `getattr` returns `None`.)
 
 Run with:
     python examples/35_context_window_budget.py
@@ -75,11 +82,11 @@ CHUNK_TOKENS = 130_000  # each tool result adds this many tokens to the prompt
 TOOL_CALLS_BEFORE_ANSWER = 7  # call 7 crosses the 740,000 input budget
 
 
-def count_tokens(messages: list[Message]) -> int:
-    """Estimate the prompt size of `messages` (no tokenizer, no network).
+def _estimate_tokens(messages: list[Message]) -> int:
+    """The mock provider's offline stand-in for a real counting API.
 
-    This is a rough estimator: a real app must use the provider's counting
-    API (Anthropic: `client.messages.count_tokens`) or a real tokenizer.
+    Only the mock below uses this. A real provider answers `count_tokens()`
+    with the server's own count, and the hook never sees the difference.
 
     Counts str content, the text of `TextBlock`s inside a list content, and
     the JSON of every tool-call's arguments. Images, documents, video and
@@ -120,7 +127,7 @@ class WindowedProviderMock:
     Drives the loop by requesting `fetch_chunk` `tool_calls` times, then
     answers with `reply`. Records the kwargs of every create() call, and
     reports `Usage` whose prompt_tokens is the SAME measurement the hook
-    made (both call `count_tokens`), so the printed numbers are checkable
+    made (both go through `count_tokens`), so the printed numbers are checkable
     against each other.
     """
 
@@ -128,6 +135,7 @@ class WindowedProviderMock:
         self.tool_calls = tool_calls
         self.reply = reply
         self.calls: list[dict] = []
+        self.count_calls: list[dict] = []
         self.rejections = 0
         # Both 400s are unrecoverable here: end the loop instead of retrying
         # the same oversized request. Response.stop_reason becomes "failed".
@@ -142,6 +150,13 @@ class WindowedProviderMock:
             tool_calls=list(response.tool_calls) or None,
         )
 
+    async def count_tokens(self, messages, *, model, tools=None, system_prompt=None, **kwargs):
+        """The optional provider method a hook calls to count tokens. On a real
+        provider this hits the server's counting API; the mock estimates
+        offline so the example needs no API key."""
+        self.count_calls.append({"model": model, "tools": tools})
+        return _estimate_tokens(messages)
+
     def format_tool_result(self, tool_call, result):
         return Message(
             role="tool",
@@ -155,7 +170,7 @@ class WindowedProviderMock:
             {"model": model, "system_prompt": system_prompt, "tools": tools, **kwargs}
         )
 
-        input_tokens = count_tokens(messages)
+        input_tokens = await self.count_tokens(messages, model=model, tools=tools)
         max_tokens = kwargs.get("max_tokens", 1024)
         if input_tokens > CONTEXT_WINDOW:
             self.rejections += 1
@@ -194,12 +209,23 @@ class WindowedProviderMock:
 
 
 def clamp_max_tokens(*, context_window: int, output_cap: int, min_max_tokens: int) -> tuple:
-    """Build the BEFORE_PROVIDER_CALL hook. Returns (hook, log) — `log` holds
-    one dict per call so the run log can be printed afterwards."""
+    """Build the ON_COUNT_TOKENS hook. Returns (hook, log) — `log` holds
+    one dict per call so the run log can be printed afterwards.
+
+    The hook counts through the PROVIDER (`await provider.count_tokens(...)`),
+    so it measures what the provider's own counting API reports. coreouto
+    never counts on its own — this hook is where the caller decides to."""
     log: list[dict] = []
 
-    def hook(*, messages: list[Message], settings: dict, **_kwargs) -> None:
-        input_tokens = count_tokens(messages)
+    async def hook(*, provider, model, messages: list[Message], settings: dict, **_kwargs) -> None:
+        count = getattr(provider, "count_tokens", None)
+        if count is None:
+            raise RuntimeError(
+                f"provider {type(provider).__name__} has no count_tokens method "
+                f"(OpenAI Chat Completions has none); use a provider that can count."
+            )
+        # `settings["model"]` wins if an earlier hook rewrote it, as in the loop.
+        input_tokens = await count(messages, model=settings.get("model", model))
         headroom = context_window - input_tokens
         if headroom < min_max_tokens:
             raise ValueError(
@@ -246,7 +272,7 @@ async def scenario_1_clamp_across_turns() -> None:
     )
     co.register_provider("mock", provider)
     hook, log = make_hook()
-    co.register_hook(co.BEFORE_PROVIDER_CALL, hook)
+    co.register_hook(co.ON_COUNT_TOKENS, hook)
 
     agent = co.Agent(
         co.AgentConfig(
@@ -282,7 +308,7 @@ async def scenario_2_input_alone_over_window() -> None:
     provider = WindowedProviderMock(tool_calls=0, reply="unreachable")
     co.register_provider("mock", provider)
     hook, _ = make_hook()
-    co.register_hook(co.BEFORE_PROVIDER_CALL, hook)
+    co.register_hook(co.ON_COUNT_TOKENS, hook)
 
     oversized = Message(role="user", content="x" * 5_500_000)  # 1,100,000 tokens
     agent = co.Agent(
@@ -315,7 +341,8 @@ async def scenario_3_without_and_with_hook() -> None:
         )
     )
 
-    print(f"  prompt: {count_tokens([big]):,} tokens, requested max_tokens: {OUTPUT_CAP:,}")
+    big_tokens = await provider.count_tokens([big], model="mock-model")
+    print(f"  prompt: {big_tokens:,} tokens, requested max_tokens: {OUTPUT_CAP:,}")
     print("  without the hook:")
     r = await agent.call(history=[big])
     print(f"    stop_reason={r.stop_reason!r}  content={r.content!r}")
@@ -323,7 +350,7 @@ async def scenario_3_without_and_with_hook() -> None:
 
     print("  with the hook:")
     hook, _ = make_hook()
-    co.register_hook(co.BEFORE_PROVIDER_CALL, hook)
+    co.register_hook(co.ON_COUNT_TOKENS, hook)
     r = await agent.call(history=[big])
     print(f"    stop_reason={r.stop_reason!r}  content={r.content!r}")
     print(f"    max_tokens the provider received: {provider.calls[-1]['max_tokens']:,}")

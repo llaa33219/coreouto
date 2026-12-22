@@ -1,3 +1,3 @@
 """Version constant for coreouto."""
 
-__version__ = "0.12.4"
+__version__ = "0.12.5"
