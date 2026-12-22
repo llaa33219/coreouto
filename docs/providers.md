@@ -444,6 +444,8 @@ preset = co.register_agent_preset(
 ```
 
 > Using a non-canonical key in `provider_config` raises `ValueError`; use `provider_passthrough` instead.
+>
+> `provider_passthrough` cannot set the keys `messages`, `model` or `tools` — the agent loop owns them, so any of the three raises `ValueError` before any provider call. To change them per call, use a `before_provider_call` hook.
 
 ## Multimodal support
 

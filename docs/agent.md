@@ -175,7 +175,7 @@ If you need a concurrency cap, write a hook on `BEFORE_TOOL_CALL` that records s
 | Field            | Type              | Description                                          |
 |------------------|-------------------|------------------------------------------------------|
 | `content`        | `str`             | The text of the model's final turn (the turn that ended the loop) |
-| `stop_reason`    | `Literal["finish", "max_iterations", "max_tokens", "refusal", "content_filter", "length", "incomplete", "failed", "cancelled"]` | Why the loop terminated. `"finish"` = clean text-only termination (text content, no tool calls). `"max_iterations"` = iteration cap hit. The remaining literals are unrecoverable provider terminations: `"max_tokens"` / `"length"` (token cap), `"refusal"` (Anthropic refusal), `"content_filter"` (OpenAI content filter), `"incomplete"` (OpenAI Responses incomplete), `"failed"` / `"cancelled"` (OpenAI Responses terminal states). |
+| `stop_reason`    | `Literal["finish", "max_iterations", "max_tokens", "refusal", "content_filter", "length", "incomplete", "failed", "cancelled", "context_window_exceeded"]` | Why the loop terminated. `"finish"` = clean text-only termination (text content, no tool calls). `"max_iterations"` = iteration cap hit. The remaining literals are unrecoverable provider terminations: `"max_tokens"` / `"length"` (token cap), `"refusal"` (Anthropic refusal), `"content_filter"` (OpenAI content filter), `"incomplete"` (OpenAI Responses incomplete), `"failed"` / `"cancelled"` (OpenAI Responses terminal states), `"context_window_exceeded"` (Anthropic context-window overflow: the prompt does not fit the context window, so compact the input rather than raising the cap). |
 | `messages`       | `list[Message]`   | Full message history (system, user, assistant, tool) |
 | `iterations`     | `int`             | How many LLM calls were made                         |
 | `usage`          | `list[Usage]`     | Token usage per LLM call                             |
@@ -300,7 +300,7 @@ Each iteration follows these steps:
 4. Fire `after_llm_call`; append the assistant message to the conversation; fire `on_iteration`.
 5. **Classify the response into one of four branches:**
 
-   - **Unrecoverable provider termination** — `max_tokens`, `refusal`, `length`, `content_filter`, `SAFETY`, `RECITATION`, `LANGUAGE`, `OTHER`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_*`, `NO_IMAGE`, `failed`, `cancelled`, `incomplete:content_filter`. The provider refused, truncated, or filtered the response. Terminate immediately **without executing any tool calls** the response may carry. `Response.stop_reason` surfaces the provider signal. `Response.content` falls back to the response text (often empty).
+   - **Unrecoverable provider termination** — `max_tokens`, `refusal`, `model_context_window_exceeded`, `length`, `content_filter`, `SAFETY`, `RECITATION`, `LANGUAGE`, `OTHER`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_*`, `NO_IMAGE`, `failed`, `cancelled`, `incomplete:content_filter`. The provider refused, truncated, or filtered the response. Terminate immediately **without executing any tool calls** the response may carry. `Response.stop_reason` surfaces the provider signal. `Response.content` falls back to the response text (often empty).
    - **Text content + no tool calls** — the model is done. The assistant text is the final answer. `Response.stop_reason` is `"finish"`.
    - **No content + no tool calls** — the model produced neither text nor tool calls (e.g. a thinking-only turn, or an otherwise empty response). The loop continues (re-prompts) rather than terminating with an empty answer. Still bounded by `max_iterations`.
    - **Tool calls present (recoverable turn)** — execute the tool calls, append the results, and return to step 1.
@@ -333,10 +333,15 @@ The `on_iteration` hook fires every iteration with the full `LLMResponse`, so `r
 
 ## Hooks during the loop
 
-Eight hook events fire during the loop. See [Hooks](hooks.md) for details:
+Thirteen hook events fire during the loop. See [Hooks](hooks.md) for details:
 
 - `before_llm_call` -- before each LLM request
+- `on_provider_settings` -- after the provider settings are fully resolved, before the call (read-only)
+- `before_provider_call` -- once per loop iteration, before that iteration's first `provider.create()` call (live, mutable)
 - `after_llm_call` -- after each LLM response
+- `on_stream_text` -- for each text fragment during streaming
+- `on_stream_thinking` -- for each reasoning fragment during streaming
+- `on_thinking` -- after each LLM call that produced reasoning
 - `before_tool_call` -- before each tool execution
 - `after_tool_call` -- after each tool result
 - `on_iteration` -- at the end of each iteration

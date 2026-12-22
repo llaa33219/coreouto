@@ -14,6 +14,7 @@ StopReason = Literal[
     "incomplete",
     "failed",
     "cancelled",
+    "context_window_exceeded",
 ]
 
 

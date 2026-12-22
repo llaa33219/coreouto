@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 
 from coreouto._types import (
     AgentConfig,
+    ErrorRule,
     ImageBlock,
     Message,
     TextBlock,
@@ -17,9 +19,12 @@ from coreouto.hooks import (
     AFTER_LLM_CALL,
     AFTER_TOOL_CALL,
     BEFORE_LLM_CALL,
+    BEFORE_PROVIDER_CALL,
     BEFORE_TOOL_CALL,
     ON_FINISH,
     ON_ITERATION,
+    ON_PROVIDER_ERROR,
+    ON_PROVIDER_SETTINGS,
     clear_hooks,
     register_hook,
 )
@@ -207,6 +212,467 @@ async def test_hook_firing_order():
         ON_FINISH,
     ]
     assert events == expected
+
+
+# ---------------------------------------------------------------------------
+# ON_PROVIDER_SETTINGS / BEFORE_PROVIDER_CALL
+# ---------------------------------------------------------------------------
+
+
+async def test_on_provider_settings_sees_fully_merged_settings():
+    observed: list[dict[str, object]] = []
+
+    def hook(*, settings: object, **kwargs: object) -> None:
+        observed.append(dict(settings))
+
+    register_hook(ON_PROVIDER_SETTINGS, hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("openai", provider)
+    agent = Agent(
+        AgentConfig(
+            name="test",
+            model="m",
+            provider="openai",
+            system_prompt="you are X",
+            provider_config={"temperature": 0.5},
+            provider_passthrough={"top_logprobs": 5},
+        )
+    )
+    await agent.call("hello")
+
+    assert len(observed) == 1
+    # The normalized provider_config and the passthrough are merged, and
+    # coreouto's own `system_prompt` key is present (its value is None because
+    # the prompt itself travels as messages[0]).
+    assert observed[0] == {
+        "system_prompt": None,
+        "temperature": 0.5,
+        "top_logprobs": 5,
+    }
+
+
+async def test_on_provider_settings_is_a_read_only_snapshot():
+    observed: list[object] = []
+
+    def observer(*, settings: object, **kwargs: object) -> None:
+        observed.append(settings)
+        with pytest.raises(TypeError):
+            settings["temperature"] = 9  # type: ignore[index]
+
+    def mutator(*, settings: dict[str, object], **kwargs: object) -> None:
+        settings["temperature"] = 0.1
+
+    register_hook(ON_PROVIDER_SETTINGS, observer)
+    register_hook(BEFORE_PROVIDER_CALL, mutator)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(
+        AgentConfig(name="test", model="m", provider="mock", provider_config={"max_tokens": 100})
+    )
+    await agent.call("hello")
+
+    # The observer could not write, and its captured view is not retroactively
+    # changed by the mutator that ran after it...
+    observed_settings = dict(observed[0])  # type: ignore[arg-type]
+    assert observed_settings == {"system_prompt": None, "max_tokens": 100}
+    # ...while the provider DID receive the mutator's change.
+    assert provider.calls[0]["kwargs"] == {"max_tokens": 100, "temperature": 0.1}
+
+
+async def test_before_provider_call_can_add_overwrite_and_delete_settings():
+    def hook(*, settings: dict[str, object], **kwargs: object) -> None:
+        settings["top_p"] = 0.9  # add
+        settings["temperature"] = 0.1  # overwrite
+        del settings["max_tokens"]  # delete
+
+    register_hook(BEFORE_PROVIDER_CALL, hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("openai", provider)
+    agent = Agent(
+        AgentConfig(
+            name="test",
+            model="m",
+            provider="openai",
+            provider_config={"temperature": 0.5, "max_tokens": 100},
+        )
+    )
+    await agent.call("hello")
+
+    assert provider.calls[0]["kwargs"] == {"temperature": 0.1, "top_p": 0.9}
+
+
+async def test_before_provider_call_can_replace_model():
+    def hook(*, model: str, settings: dict[str, object], **kwargs: object) -> None:
+        assert model == "original-model"
+        # `model` is an immutable str, so it is replaced through `settings`.
+        settings["model"] = "fallback-model"
+
+    register_hook(BEFORE_PROVIDER_CALL, hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="original-model", provider="mock"))
+    await agent.call("hello")
+
+    assert provider.calls[0]["model"] == "fallback-model"
+
+
+async def test_before_provider_call_can_filter_tools_in_place():
+    @register_tool("keep")
+    def keep() -> str:
+        return "kept"
+
+    @register_tool("drop")
+    def drop() -> str:
+        return "dropped"
+
+    def hook(*, tools: list[Any], **kwargs: object) -> None:
+        tools[:] = [t for t in tools if t.name != "drop"]
+
+    register_hook(BEFORE_PROVIDER_CALL, hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock", tools=["keep", "drop"]))
+    await agent.call("hello")
+
+    assert [t.name for t in provider.calls[0]["tools"]] == ["keep"]
+
+
+async def test_before_provider_call_can_edit_messages_in_place():
+    def hook(*, messages: list[Message], **kwargs: object) -> None:
+        messages.append(Message(role="user", content="injected by hook"))
+
+    register_hook(BEFORE_PROVIDER_CALL, hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+    await agent.call("hello")
+
+    sent = provider.calls[0]["messages"]
+    assert [m.role for m in sent] == ["system", "user", "user"]
+    assert sent[-1].content == "injected by hook"
+
+
+async def test_provider_settings_hooks_fire_once_per_iteration_before_provider():
+    order: list[str] = []
+
+    register_hook(ON_PROVIDER_SETTINGS, lambda **kw: order.append("on_provider_settings"))
+    register_hook(BEFORE_PROVIDER_CALL, lambda **kw: order.append("before_provider_call"))
+    register_hook(BEFORE_LLM_CALL, lambda **kw: order.append("before_llm_call"))
+    register_hook(AFTER_LLM_CALL, lambda **kw: order.append("after_llm_call"))
+
+    @register_tool("echo")
+    def echo(msg: str) -> str:
+        return f"echo: {msg}"
+
+    provider = MockProvider()
+    provider.queue(
+        MockLLMResponse(tool_calls=[{"id": "tc1", "name": "echo", "arguments": {"msg": "hi"}}])
+    )
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock", tools=["echo"]))
+    await agent.call("hello")
+
+    # Per iteration: BEFORE_LLM_CALL, then ON_PROVIDER_SETTINGS, then
+    # BEFORE_PROVIDER_CALL, then the provider call (AFTER_LLM_CALL).
+    assert order == [
+        "before_llm_call",
+        "on_provider_settings",
+        "before_provider_call",
+        "after_llm_call",
+        "before_llm_call",
+        "on_provider_settings",
+        "before_provider_call",
+        "after_llm_call",
+    ]
+    assert len(provider.calls) == 2
+
+
+class _TransientError(Exception):
+    def __init__(self) -> None:
+        super().__init__("transient")
+        self.status_code = 503
+
+
+async def test_before_provider_call_mutation_survives_error_rule_retry():
+    """The retry path reuses the already-mutated objects and does not re-fire."""
+    fired: list[int] = []
+
+    def hook(*, settings: dict[str, object], **kwargs: object) -> None:
+        fired.append(1)
+        settings["temperature"] = 0.7
+
+    register_hook(BEFORE_PROVIDER_CALL, hook)
+
+    inner = MockProvider()
+    inner.queue(_terminate_response("done"))
+
+    calls: list[dict[str, Any]] = []
+
+    class FlakyProvider:
+        def __init__(self) -> None:
+            self._fail_once = True
+            self.error_handling = [
+                ErrorRule(status_code=503, reaction="retry", message="retrying", retry_after=0)
+            ]
+
+        async def create(
+            self,
+            messages: list[Any],
+            *,
+            model: str,
+            tools: list[Any] | None = None,
+            system_prompt: str | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            calls.append({"model": model, "kwargs": dict(kwargs)})
+            if self._fail_once:
+                self._fail_once = False
+                raise _TransientError()
+            return await inner.create(
+                messages, model=model, tools=tools, system_prompt=system_prompt, **kwargs
+            )
+
+        def format_assistant_message(self, response: Any) -> Any:
+            return inner.format_assistant_message(response)
+
+        def format_tool_result(self, tool_call: Any, result: Any) -> Any:
+            return inner.format_tool_result(tool_call, result)
+
+    register_provider("mock", FlakyProvider())
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+    response = await agent.call("hello")
+
+    assert response.content == "done"
+    # The hook fired exactly once although the provider was called twice.
+    assert fired == [1]
+    assert len(calls) == 2
+    # Both the failed attempt and the retry carried the mutated setting.
+    assert calls[0]["kwargs"]["temperature"] == 0.7
+    assert calls[1]["kwargs"]["temperature"] == 0.7
+
+
+@pytest.mark.parametrize("event", [ON_PROVIDER_SETTINGS, BEFORE_PROVIDER_CALL])
+async def test_provider_settings_hook_exception_propagates(event: str):
+    def bad_hook(**kwargs: object) -> None:
+        raise ValueError("hook exploded")
+
+    register_hook(event, bad_hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock"))
+
+    with pytest.raises(ValueError, match="hook exploded"):
+        await agent.call("hello")
+    # The provider was never reached.
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize("key", ["model", "tools", "messages"])
+async def test_provider_passthrough_reserved_call_keys_raise_before_any_call(key: str):
+    """`provider_passthrough` cannot pre-set the call arguments the loop owns.
+
+    Before the settings hooks existed this crashed with `TypeError: got
+    multiple values for keyword argument`; the hooks must not turn that loud
+    failure into a silent override. The guard runs before either hook fires.
+    """
+    fired: list[str] = []
+    register_hook(ON_PROVIDER_SETTINGS, lambda **kw: fired.append("on_provider_settings"))
+    register_hook(BEFORE_PROVIDER_CALL, lambda **kw: fired.append("before_provider_call"))
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(
+        AgentConfig(name="test", model="m", provider="mock", provider_passthrough={key: "override"})
+    )
+
+    with pytest.raises(ValueError, match=key) as exc_info:
+        await agent.call("hello")
+
+    assert "BEFORE_PROVIDER_CALL" in str(exc_info.value)
+    assert provider.calls == []
+    assert fired == []
+
+
+async def test_provider_passthrough_system_prompt_is_still_allowed():
+    """`system_prompt` is not a reserved call key: it worked before the hooks
+    existed and must keep working."""
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(
+        AgentConfig(
+            name="test", model="m", provider="mock", provider_passthrough={"system_prompt": "SP"}
+        )
+    )
+    await agent.call("hello")
+
+    assert provider.calls[0]["system_prompt"] == "SP"
+
+
+async def test_before_provider_call_settings_override_call_arguments():
+    """`settings["messages"]`, `settings["tools"]` and `settings["system_prompt"]`
+    written by a hook reach the provider.
+
+    This pins the precedence `_resolve_provider_settings` promises: the call
+    arguments are defaults and a hook's `settings` entry wins over them. The
+    guard against reserved keys only inspects the pre-hook merge, so a hook's
+    own writes are never rejected.
+    """
+    replacement_messages = [Message(role="user", content="replacement transcript")]
+
+    @register_tool("keep")
+    def keep() -> str:
+        return "kept"
+
+    def hook(*, settings: dict[str, object], **kwargs: object) -> None:
+        settings["messages"] = replacement_messages
+        settings["tools"] = []
+        settings["system_prompt"] = "hook system prompt"
+
+    register_hook(BEFORE_PROVIDER_CALL, hook)
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock", tools=["keep"]))
+    await agent.call("hello")
+
+    assert provider.calls[0]["messages"] == replacement_messages
+    assert provider.calls[0]["tools"] == []
+    assert provider.calls[0]["system_prompt"] == "hook system prompt"
+
+
+async def test_on_provider_settings_cannot_change_messages_or_tools():
+    """The observer's `messages` and `tools` are copies: appending to or
+    clearing them changes nothing the provider receives.
+
+    The copies are shallow by design: the entries are the same objects the
+    loop uses, which the observer records to pin the documented contract."""
+    seen: list[list[str]] = []
+    entries: list[list[object]] = []
+
+    def observer(*, messages: list[Message], tools: list[Any], **kwargs: object) -> None:
+        seen.append([m.role for m in messages])
+        entries.append([*messages, *tools])
+        messages.append(Message(role="user", content="appended by observer"))
+        tools.clear()
+
+    register_hook(ON_PROVIDER_SETTINGS, observer)
+
+    @register_tool("keep")
+    def keep() -> str:
+        return "kept"
+
+    provider = MockProvider()
+    provider.queue(_terminate_response("done"))
+    register_provider("mock", provider)
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock", tools=["keep"]))
+    await agent.call("hello")
+
+    assert seen == [["system", "user"]]
+    sent = provider.calls[0]
+    assert [m.role for m in sent["messages"]] == ["system", "user"]
+    assert sent["messages"][0].content == _DEFAULT_SYSTEM_PROMPT
+    assert [t.name for t in sent["tools"]] == ["keep"]
+    # Shallow copy: the entries the observer saw ARE the live objects the loop
+    # and the provider use (a deep copy is deliberately not made), so an
+    # observer must not mutate them.
+    assert all(a is b for a, b in zip(entries[0][:2], sent["messages"], strict=True))
+    assert entries[0][2] is sent["tools"][0]
+
+
+class _StatusError(Exception):
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"HTTP {status_code}")
+        self.status_code = status_code
+
+
+async def test_provider_settings_hooks_fire_once_per_iteration_across_error_reactions():
+    """The `user_message` and `tool_result` reactions `continue` the loop, which
+    starts a new iteration: each hook fires exactly once per iteration — never
+    twice for the same one, and never skipped for a retried one."""
+    order: list[str] = []
+    register_hook(ON_PROVIDER_SETTINGS, lambda **kw: order.append("on_provider_settings"))
+    register_hook(BEFORE_PROVIDER_CALL, lambda **kw: order.append("before_provider_call"))
+    register_hook(ON_PROVIDER_ERROR, lambda **kw: order.append(f"error:{kw['reaction']}"))
+
+    @register_tool("search")
+    def search(q: str) -> str:
+        return f"results for {q}"
+
+    inner = MockProvider()
+    inner.queue(
+        MockLLMResponse(tool_calls=[{"id": "tc1", "name": "search", "arguments": {"q": "x"}}]),
+        _terminate_response("done"),
+    )
+
+    class ReactionProvider:
+        """Raise the queued errors in order (429 -> `user_message`, 400 ->
+        `tool_result`), then succeed."""
+
+        def __init__(self) -> None:
+            self.error_handling = [
+                ErrorRule(status_code=429, reaction="user_message", message="rate limited"),
+                ErrorRule(status_code=400, reaction="tool_result", message="tool rejected"),
+            ]
+            self._raise: list[Exception] = [_StatusError(429), _StatusError(400)]
+
+        async def create(
+            self,
+            messages: list[Any],
+            *,
+            model: str,
+            tools: list[Any] | None = None,
+            system_prompt: str | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            if self._raise:
+                raise self._raise.pop(0)
+            return await inner.create(
+                messages, model=model, tools=tools, system_prompt=system_prompt, **kwargs
+            )
+
+        def format_assistant_message(self, response: Any) -> Any:
+            return inner.format_assistant_message(response)
+
+        def format_tool_result(self, tool_call: Any, result: Any) -> Any:
+            return inner.format_tool_result(tool_call, result)
+
+    register_provider("mock", ReactionProvider())
+    agent = Agent(AgentConfig(name="test", model="m", provider="mock", tools=["search"]))
+    response = await agent.call("hello")
+
+    assert response.content == "done"
+    assert len(inner.calls) == 2  # the tool-call turn and the final turn
+    # Both reactions ran (not retried): iteration 3 started from the transcript
+    # the `user_message` reaction produced — no assistant/tool message exists
+    # yet at iteration 2, so the `tool_result` rule appended nothing (see
+    # ErrorRule) and the loop simply continued with a fresh settings pass.
+    assert [m.role for m in inner.calls[0]["messages"]] == ["system", "user", "user"]
+    assert [m.role for m in response.messages][-2:] == ["tool", "assistant"]
+    assert order == [
+        # Iteration 1: 429 -> a user message is queued, loop continues.
+        "on_provider_settings",
+        "before_provider_call",
+        "error:user_message",
+        # Iteration 2: 400 -> `tool_result` reaction, loop continues.
+        "on_provider_settings",
+        "before_provider_call",
+        "error:tool_result",
+        # Iteration 3: the model calls the tool.
+        "on_provider_settings",
+        "before_provider_call",
+        # Iteration 4: the model answers.
+        "on_provider_settings",
+        "before_provider_call",
+    ]
 
 
 async def test_override_at_call_time():
@@ -1310,6 +1776,72 @@ async def test_anthropic_refusal_stop_reason_terminates_and_surfaces_stop_reason
     response = await agent.call("hello")
 
     assert response.stop_reason == "refusal"
+
+
+async def test_anthropic_context_window_exceeded_terminates_after_one_provider_call():
+    # `model_context_window_exceeded` (Claude 4.5+ when input + max_tokens
+    # overflows the context window) is an unrecoverable termination: the
+    # prompt itself does not fit, so re-sending it can never succeed. The
+    # loop must terminate immediately instead of re-prompting until
+    # max_iterations. content is empty, so Response.content falls back to "".
+    provider = MockProvider()
+    provider.queue(MockLLMResponse(content=None, stop_reason="model_context_window_exceeded"))
+    register_provider("anthropic", provider)
+
+    agent = Agent(AgentConfig(name="test", model="m", provider="anthropic", max_iterations=4))
+    response = await agent.call("hello")
+
+    assert response.iterations == 1
+    assert response.stop_reason == "context_window_exceeded"
+    assert response.content == ""
+    assert len(provider.calls) == 1
+
+
+async def test_anthropic_context_window_exceeded_with_tool_calls_drops_them():
+    # The check runs before tool execution, so tool calls on an over-long
+    # response are dropped: the handler never runs and no tool message is
+    # appended to the transcript.
+    side_effect: list[str] = []
+
+    @register_tool("echo")
+    def echo(msg: str) -> str:
+        side_effect.append(msg)
+        return f"echo: {msg}"
+
+    provider = MockProvider()
+    provider.queue(
+        MockLLMResponse(
+            stop_reason="model_context_window_exceeded",
+            tool_calls=[{"id": "tc1", "name": "echo", "arguments": {"msg": "hi"}}],
+        )
+    )
+    register_provider("anthropic", provider)
+
+    agent = Agent(AgentConfig(name="test", model="m", provider="anthropic", tools=["echo"]))
+    response = await agent.call("hello")
+
+    assert response.iterations == 1
+    assert response.stop_reason == "context_window_exceeded"
+    assert len(provider.calls) == 1
+    assert side_effect == []
+    assert all(m.role != "tool" for m in response.messages)
+
+
+async def test_model_context_window_exceeded_is_anthropic_only():
+    # The fix is scoped to anthropic: the raw value is not in any other
+    # provider's reason set, so on e.g. openai it is an unknown finish_reason
+    # and the loop behaves exactly as before (no content + no tool calls
+    # re-prompts until max_iterations).
+    provider = MockProvider()
+    for _ in range(3):
+        provider.queue(MockLLMResponse(content=None, stop_reason="model_context_window_exceeded"))
+    register_provider("openai", provider)
+
+    agent = Agent(AgentConfig(name="test", model="m", provider="openai", max_iterations=3))
+    with pytest.raises(MaxIterationsError):
+        await agent.call("hello")
+
+    assert len(provider.calls) == 3
 
 
 async def test_openai_chat_tool_calls_finish_reason_continues_loop():

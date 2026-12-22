@@ -5,7 +5,7 @@ This file guides AI coding agents working on the coreouto codebase.
 ## What coreouto is
 
 A minimal Python agent library for PyPI. The entire core is one loop:
-**call → internal loop → `Response` when the model produces a response with text content and no tool calls** (that response's text becomes the final answer). Unrecoverable provider terminations (token cap, refusal, content filter, server-side failure) end the loop immediately, checked before tool execution — tool calls on a refused/truncated response are dropped. To output text without ending the loop, the model includes progress text alongside a tool call in the same turn.
+**call → internal loop → `Response` when the model produces a response with text content and no tool calls** (that response's text becomes the final answer). Unrecoverable provider terminations (token cap, refusal, content filter, server-side failure, context-window overflow) end the loop immediately, checked before tool execution — tool calls on a refused/truncated response are dropped. To output text without ending the loop, the model includes progress text alongside a tool call in the same turn.
 
 ## The five philosophies (NON-NEGOTIABLE)
 
@@ -28,7 +28,7 @@ src/coreouto/
   multi_agent.py     # agent_as_tool() helper
   sync.py            # call_sync() — fails loudly if a loop is running
   contrib/
-    hooks.py         # 5 opt-in hook recipes
+    hooks.py         # 11 opt-in hook recipes
   systemone/
     base.py          # SystemOneModel protocol (1 method: decide), question/answer types
     __init__.py      # string-keyed System One model registry

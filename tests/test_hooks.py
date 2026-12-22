@@ -8,9 +8,11 @@ from coreouto.hooks import (
     AFTER_LLM_CALL,
     AFTER_TOOL_CALL,
     BEFORE_LLM_CALL,
+    BEFORE_PROVIDER_CALL,
     BEFORE_TOOL_CALL,
     ON_FINISH,
     ON_ITERATION,
+    ON_PROVIDER_SETTINGS,
     ON_STREAM_TEXT,
     ON_STREAM_THINKING,
     ON_THINKING,
@@ -24,6 +26,8 @@ from coreouto.hooks import (
 
 def test_event_constants_exist_as_strings() -> None:
     assert isinstance(BEFORE_LLM_CALL, str)
+    assert isinstance(ON_PROVIDER_SETTINGS, str)
+    assert isinstance(BEFORE_PROVIDER_CALL, str)
     assert isinstance(AFTER_LLM_CALL, str)
     assert isinstance(BEFORE_TOOL_CALL, str)
     assert isinstance(AFTER_TOOL_CALL, str)
@@ -38,6 +42,8 @@ def test_event_constants_exist_as_strings() -> None:
 def test_event_constants_unique() -> None:
     constants = [
         BEFORE_LLM_CALL,
+        ON_PROVIDER_SETTINGS,
+        BEFORE_PROVIDER_CALL,
         AFTER_LLM_CALL,
         BEFORE_TOOL_CALL,
         AFTER_TOOL_CALL,

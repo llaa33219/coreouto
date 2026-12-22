@@ -2,11 +2,13 @@
 
 Hooks let you inject behavior at specific points in the agent loop without modifying the core. Register a function for an event and it fires every time that event occurs.
 
-## The eleven events
+## The thirteen events
 
 | Event              | When it fires                        | Keyword arguments                                      |
 |--------------------|--------------------------------------|--------------------------------------------------------|
 | `before_llm_call`  | Before each LLM request              | `messages`, `model`, `tools`                           |
+| `on_provider_settings` | After the provider settings are fully resolved, before the call (read-only) | `messages`, `model`, `tools`, `settings` |
+| `before_provider_call` | Once per loop iteration, before that iteration's first `provider.create()` call (live, mutable) | `messages`, `model`, `tools`, `settings` |
 | `after_llm_call`   | After each LLM response              | `response`, `messages`                                 |
 | `on_stream_text`   | For each text fragment during streaming | `text`, `messages`, `model`                         |
 | `on_stream_thinking` | For each reasoning fragment during streaming | `text`, `messages`, `model`                     |
@@ -17,6 +19,41 @@ Hooks let you inject behavior at specific points in the agent loop without modif
 | `on_finish`        | When the loop terminates (text content with no tool calls, or an unrecoverable provider termination) | `content`, `messages`, `iterations` |
 | `on_user_injection`| When a user message is injected via `Agent.inject_user_message` | `message`, `messages` |
 | `on_provider_error`| When a provider error matches an `error_handling` rule | `error`, `status_code`, `error_message`, `reaction`, `reaction_message`, `messages`, `model` |
+
+### The on_provider_settings and before_provider_call events
+
+These two fire once per loop iteration, after `before_llm_call` and after every provider setting has been resolved — the normalized `provider_config`, the `provider_passthrough` overlay and coreouto's own keys — but **before** that iteration's first `provider.create()` call. They let a hook read or rewrite the complete outgoing provider settings:
+
+- `on_provider_settings` is the read-only view. `settings` is a `types.MappingProxyType` snapshot, and `messages` / `tools` are copies of the loop's lists. A hook therefore cannot add, remove or replace entries in any of them — a logging or auditing hook cannot alter the call by accident. The copies are shallow: the objects *inside* `messages` and `tools` are the same objects the loop uses, so do not mutate those either.
+- `before_provider_call` receives the **live** objects the provider is about to be called with. Hooks act by mutating them in place — `trigger()` discards return values:
+  - `settings` — the live `dict` of keyword arguments. Add, overwrite or delete keys freely.
+  - `messages` — the live list; append, replace or edit entries.
+  - `tools` — the live list of `Tool`; filter it in place (`tools[:] = ...`).
+  - `model` — the model string. It is an immutable `str`, so replace it by writing `settings["model"]`.
+
+`settings` carries coreouto's own keys alongside the provider's: `system_prompt`, `answer_format` (only when one was requested; only meaningful on a `SystemOneProvider` — the four LLM providers forward it as an unknown kwarg), `_on_stream_text` / `_on_stream_thinking` (only on streaming providers) and `stream` (every provider reads it). A hook may change any of them.
+
+A `before_provider_call` hook may also set `messages`, `tools` or `system_prompt` through `settings` — those win over the loop's own call arguments. For this reason `provider_passthrough` rejects the keys `messages`, `model` and `tools` with a `ValueError` before any hook runs: a value configured there would silently override what the loop owns. Change them per call from a `before_provider_call` hook instead.
+
+Two things to keep in mind:
+
+- **`tools` shapes what the model is *offered*, not what it may *call*.** Filtering `tools` changes the list sent to the provider, but a tool call for a filtered-out name still executes: tool execution always resolves the name from the global registry, not from the list the provider was given. Use `before_tool_call` to observe or `error_handling` to react if you need to control execution.
+- **Do not replace the transcript via `settings["messages"]`.** The loop appends the assistant message and tool results to its own list, so a replacement desynchronises the provider's view from the transcript the loop maintains — edit `messages` in place instead.
+
+Both events fire **once per iteration, not per retry**: when an `error_handling` rule retries the call, the retry reuses the same already-mutated objects, so a change is never applied twice. (The `user_message` and `tool_result` reactions `continue` the loop, which starts a new iteration and fires the hooks again — once each.) An exception raised in either hook propagates out of `Agent.call()` and the provider is never reached.
+
+```python
+def route_by_budget(*, model, settings, **kwargs):
+    if settings.get("max_tokens", 0) > 4000:
+        settings["model"] = "cheap-fallback-model"
+
+co.register_hook(co.BEFORE_PROVIDER_CALL, route_by_budget)
+
+def audit_settings(*, model, settings, **kwargs):
+    print(f"{model} <- {dict(settings)}")
+
+co.register_hook(co.ON_PROVIDER_SETTINGS, audit_settings)
+```
 
 ## System One provider events
 
@@ -34,7 +71,7 @@ These three fire only for agents running on a `SystemOneProvider` (see [System O
 
 ### The on_finish event
 
-Fires when the loop terminates, which happens when the model produces a response with text content and no tool calls (a clean termination — the assistant text is the final answer) or when an unrecoverable provider termination is reached (`max_tokens` / `length` / `refusal` / `content_filter` / `incomplete:content_filter` / `SAFETY` / `failed` / `cancelled`). The `content` kwarg is the final answer — the assistant text from the terminating response, or the response text as a fallback when the loop ended via a provider termination. See [Agent](agent.md#tracking-finish-events-with-hooks) for usage.
+Fires when the loop terminates, which happens when the model produces a response with text content and no tool calls (a clean termination — the assistant text is the final answer) or when an unrecoverable provider termination is reached (`max_tokens` / `length` / `refusal` / `model_context_window_exceeded` / `content_filter` / `incomplete:content_filter` / `SAFETY` / `failed` / `cancelled`). The `content` kwarg is the final answer — the assistant text from the terminating response, or the response text as a fallback when the loop ended via a provider termination. See [Agent](agent.md#tracking-finish-events-with-hooks) for usage.
 
 ### The on_provider_error event
 
@@ -135,7 +172,7 @@ co.clear_hooks()                    # clear all events
 
 ## Contrib hooks
 
-`coreouto.contrib.hooks` ships ten ready-made hook factories. They're opt-in: import and register the ones you need.
+`coreouto.contrib.hooks` ships eleven ready-made hook factories. They're opt-in: import and register the ones you need.
 
 ### Token collection
 
@@ -338,6 +375,8 @@ The event name strings are also exported as constants for convenience:
 
 ```python
 co.BEFORE_LLM_CALL   # "before_llm_call"
+co.ON_PROVIDER_SETTINGS  # "on_provider_settings"
+co.BEFORE_PROVIDER_CALL  # "before_provider_call"
 co.AFTER_LLM_CALL    # "after_llm_call"
 co.ON_STREAM_TEXT    # "on_stream_text"
 co.ON_STREAM_THINKING  # "on_stream_thinking"
@@ -348,6 +387,9 @@ co.ON_ITERATION      # "on_iteration"
 co.ON_FINISH         # "on_finish"
 co.ON_USER_INJECTION # "on_user_injection"
 co.ON_PROVIDER_ERROR  # "on_provider_error"
+co.BEFORE_TURN_INPUT  # "before_turn_input"
+co.ON_TURN_INPUT      # "on_turn_input"
+co.ON_GOAL_COMPLETE   # "on_goal_complete"
 ```
 
 Use whichever form you prefer. The string literals are more readable in examples; the constants protect against typos.

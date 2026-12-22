@@ -5,6 +5,8 @@ from collections.abc import Callable
 from typing import Any
 
 BEFORE_LLM_CALL = "before_llm_call"
+ON_PROVIDER_SETTINGS = "on_provider_settings"
+BEFORE_PROVIDER_CALL = "before_provider_call"
 AFTER_LLM_CALL = "after_llm_call"
 BEFORE_TOOL_CALL = "before_tool_call"
 AFTER_TOOL_CALL = "after_tool_call"

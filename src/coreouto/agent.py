@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from types import MappingProxyType
 from typing import Any
 
 from coreouto._types import (
@@ -23,10 +24,12 @@ from coreouto.hooks import (
     AFTER_LLM_CALL,
     AFTER_TOOL_CALL,
     BEFORE_LLM_CALL,
+    BEFORE_PROVIDER_CALL,
     BEFORE_TOOL_CALL,
     ON_FINISH,
     ON_ITERATION,
     ON_PROVIDER_ERROR,
+    ON_PROVIDER_SETTINGS,
     ON_STREAM_TEXT,
     ON_STREAM_THINKING,
     ON_THINKING,
@@ -45,7 +48,7 @@ _CONTENT_BLOCK_TYPES = (TextBlock, ImageBlock, DocumentBlock, VideoBlock, AudioB
 # even if the response contains tool calls — the provider refused,
 # truncated, filtered, or cancelled the response, so coreouto must NOT
 # execute any tool calls it may carry.
-_ANTHROPIC_TERMINATE_REASONS = frozenset({"max_tokens", "refusal"})
+_ANTHROPIC_TERMINATE_REASONS = frozenset({"max_tokens", "refusal", "model_context_window_exceeded"})
 _OPENAI_CHAT_TERMINATE_REASONS = frozenset({"length", "content_filter"})
 _OPENAI_RESPONSES_TERMINATE_STATUSES = frozenset(
     {"failed", "cancelled", "incomplete:content_filter"}
@@ -100,6 +103,8 @@ def _classify_finish(provider: str, stop_reason: str | None) -> StopReason:
             return "max_tokens"
         if stop_reason == "refusal":
             return "refusal"
+        if stop_reason == "model_context_window_exceeded":
+            return "context_window_exceeded"
         return "finish"
 
     if provider == "openai":
@@ -231,6 +236,73 @@ def _coerce_tool_result(tool_call_id: str, raw_result: Any) -> ToolResult:
     return ToolResult(tool_call_id=tool_call_id, content=str(raw_result), is_error=False)
 
 
+async def _resolve_provider_settings(
+    cfg: AgentConfig,
+    *,
+    provider: Any,
+    answer_format: AnswerFormat | None,
+    messages: list[Message],
+    model: str,
+    tools: list[Tool],
+    on_stream_text: Any,
+    on_stream_thinking: Any,
+) -> dict[str, Any]:
+    """Build the keyword arguments for one `provider.create()` call.
+
+    Everything the provider will receive is assembled here: the normalized
+    `provider_config`, the `provider_passthrough` overlay, coreouto's own keys
+    (`system_prompt`, `answer_format`, `_on_stream_*`) and the call arguments
+    (`messages`, `model`, `tools`). Once per loop iteration the fully
+    resolved settings are shown to `ON_PROVIDER_SETTINGS` (a read-only snapshot:
+    a mapping proxy over `settings`, plus copies of the `messages` and `tools`
+    lists — the entries themselves are the live objects, so do not mutate
+    them) and
+    handed to `BEFORE_PROVIDER_CALL` as live objects a hook may mutate in
+    place: `settings` and `messages` are live dicts/lists, `tools` is the live
+    list (filter it in place), and `model` is replaced by writing
+    `settings["model"]`. The returned dict is what the loop splats into
+    `provider.create()`, so every mutation is what the provider sees.
+    """
+    normalized = normalize_provider_config(cfg.provider, cfg.provider_config)
+    merged = {**normalized, **cfg.provider_passthrough}
+    # `messages`, `model` and `tools` belong to the loop; a passthrough value
+    # would silently override them, so fail loudly before any hook runs. A
+    # BEFORE_PROVIDER_CALL hook may still set all three through `settings`.
+    for key in ("messages", "model", "tools"):
+        if key in merged:
+            raise ValueError(
+                f"provider_passthrough cannot set '{key}': the agent loop owns it. "
+                f"To change it per call, write settings['{key}'] in a "
+                f"BEFORE_PROVIDER_CALL ('{BEFORE_PROVIDER_CALL}') hook."
+            )
+    settings: dict[str, Any] = {"system_prompt": None, **merged}
+    if answer_format is not None:
+        settings["answer_format"] = answer_format
+    if hasattr(provider, "_stream"):
+        settings["_on_stream_text"] = on_stream_text
+        settings["_on_stream_thinking"] = on_stream_thinking
+
+    await trigger(
+        ON_PROVIDER_SETTINGS,
+        # Copies, not the live lists: an observer that appends to or clears
+        # them cannot change what the provider receives.
+        messages=list(messages),
+        model=model,
+        tools=list(tools),
+        settings=MappingProxyType(dict(settings)),
+    )
+    await trigger(
+        BEFORE_PROVIDER_CALL,
+        messages=messages,
+        model=model,
+        tools=tools,
+        settings=settings,
+    )
+    # The call arguments are the defaults; a hook that rewrote `model` or
+    # `tools` through `settings` wins over them.
+    return {"messages": messages, "model": model, "tools": tools, **settings}
+
+
 class MaxIterationsError(Exception):
     pass
 
@@ -344,22 +416,22 @@ class Agent:
                 tools=effective_tools,
             )
 
-            normalized = normalize_provider_config(cfg.provider, cfg.provider_config)
-            merged = {**normalized, **cfg.provider_passthrough}
-            extra_kwargs = {"system_prompt": None, **merged}
-            if answer_format is not None:
-                extra_kwargs["answer_format"] = answer_format
-            if hasattr(provider, "_stream"):
-                extra_kwargs["_on_stream_text"] = _on_stream_text
-                extra_kwargs["_on_stream_thinking"] = _on_stream_thinking
+            # Once per iteration: resolve every provider setting, let hooks
+            # observe (ON_PROVIDER_SETTINGS) and rewrite (BEFORE_PROVIDER_CALL)
+            # them, then reuse the same objects for the retry path below.
+            call_kwargs = await _resolve_provider_settings(
+                cfg,
+                provider=provider,
+                answer_format=answer_format,
+                messages=messages,
+                model=cfg.model,
+                tools=effective_tools,
+                on_stream_text=_on_stream_text,
+                on_stream_thinking=_on_stream_thinking,
+            )
 
             try:
-                response = await provider.create(
-                    messages=messages,
-                    model=cfg.model,
-                    tools=effective_tools,
-                    **extra_kwargs,
-                )
+                response = await provider.create(**call_kwargs)
             except Exception as exc:
                 error_handling = getattr(provider, "error_handling", None)
                 if not error_handling:
@@ -387,12 +459,7 @@ class Agent:
                         await asyncio.sleep(delay)
                         delay *= rule.retry_backoff
                         try:
-                            response = await provider.create(
-                                messages=messages,
-                                model=cfg.model,
-                                tools=effective_tools,
-                                **extra_kwargs,
-                            )
+                            response = await provider.create(**call_kwargs)
                             break
                         except Exception as retry_exc:
                             exc = retry_exc
