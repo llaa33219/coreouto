@@ -457,3 +457,36 @@ When a tool returns images, documents, video, or audio, coreouto's `format_tool_
 - **OpenAI Chat Completions** — raises `ValueError` for any multimodal block; the API itself does not allow image content in tool messages.
 
 If a tool returns an unsupported block type for the active provider, you'll get a clear `ValueError` pointing at the alternative provider. Switch the preset to a multimodal-capable provider to enable images and documents.
+
+### Multimodal user messages
+
+A `user` message may also carry content blocks instead of a plain string. `Message.content` accepts a list of `TextBlock` / `ImageBlock` / `DocumentBlock` / `VideoBlock` / `AudioBlock`, and each provider converts it to its native request shape — text, base64 or URL images, documents, and so on — rather than sending the blocks as text. Block types a provider cannot express raise `ValueError` naming the block type, before any request is sent.
+
+`Agent.call(user_message=...)` and `inject_user_message()` take a `str`. To send blocks, pass the message through `history`:
+
+```python
+from coreouto._types import ImageBlock, Message, TextBlock
+
+response = await agent.call(
+    history=[
+        Message(
+            role="user",
+            content=[
+                TextBlock(text="What is in this image?"),
+                ImageBlock(data=png_bytes, mime_type="image/png"),
+            ],
+        )
+    ]
+)
+```
+
+Supported block types in a user message:
+
+| Provider | `text` | `image` | `document` | `video` | `audio` |
+|---|---|---|---|---|---|
+| Anthropic | yes | yes | yes | yes | yes |
+| Google | yes | yes | yes | yes | yes |
+| OpenAI Responses API | yes | yes (`input_image`) | yes (`input_file`) | no — `ValueError` | no — `ValueError` |
+| OpenAI Chat Completions | yes | yes (`image_url`) | no — `ValueError` | no — `ValueError` | yes (`input_audio`, `wav` / `mp3` only) |
+
+> **Note:** Chat Completions `input_audio` requires `data` (not `url`) and a `mime_type` of `audio/wav` or `audio/mpeg`; any other audio source or MIME type raises `ValueError`.

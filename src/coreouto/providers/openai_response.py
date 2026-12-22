@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from coreouto._types import (
-    AudioBlock,
+    ContentBlock,
     DocumentBlock,
     ImageBlock,
     LLMResponse,
@@ -14,7 +14,6 @@ from coreouto._types import (
     ToolCall,
     ToolResult,
     Usage,
-    VideoBlock,
 )
 from coreouto.providers import register_provider
 from coreouto.tools import Tool
@@ -45,6 +44,39 @@ def _system_text(msg: Message) -> str:
             raise ValueError(f"system message content must be text, got {type(block).__name__}")
         parts.append(block.text)
     return "\n".join(parts)
+
+
+def _content_block_to_input(block: ContentBlock | ToolCall, context: str) -> dict[str, Any]:
+    """Convert one content block to a Responses API input part (shared by user
+    messages and tool results; `context` completes the unsupported-block error.)"""
+    if isinstance(block, TextBlock):
+        return {"type": "input_text", "text": block.text}
+    if isinstance(block, ImageBlock):
+        if block.data is not None:
+            b64 = base64.b64encode(block.data).decode("ascii")
+            return {"type": "input_image", "image_url": f"data:{block.mime_type};base64,{b64}"}
+        return {"type": "input_image", "image_url": block.url}
+    if isinstance(block, DocumentBlock):
+        if block.data is not None:
+            b64 = base64.b64encode(block.data).decode("ascii")
+            filename = f"document.{_doc_extension(block.mime_type)}"
+            return {"type": "input_file", "filename": filename, "file_data": b64}
+        return {"type": "input_file", "file_url": block.url}
+    raise ValueError(
+        f"OpenAI Responses does not support video/audio blocks in {context}. "
+        f"Use Anthropic or Google for that."
+    )
+
+
+def _user_content(content: str | list[ContentBlock | ToolCall]) -> list[dict[str, Any]]:
+    """Input parts for a user message: a str keeps today's single input_text
+    part, a block list becomes one part per item."""
+    if isinstance(content, str):
+        return [{"type": "input_text", "text": content}]
+    return [
+        _content_block_to_input(block, f"user messages (got {type(block).__name__})")
+        for block in content
+    ]
 
 
 class OpenAIResponseProvider:
@@ -111,7 +143,7 @@ class OpenAIResponseProvider:
                     {
                         "type": "message",
                         "role": "user",
-                        "content": [{"type": "input_text", "text": msg.content}],
+                        "content": _user_content(msg.content),
                     }
                 )
             elif msg.role == "assistant":
@@ -302,41 +334,7 @@ class OpenAIResponseProvider:
                 name=tool_call.name,
             )
 
-        output: list[dict[str, Any]] = []
-        for block in result.blocks or []:
-            if isinstance(block, TextBlock):
-                output.append({"type": "input_text", "text": block.text})
-            elif isinstance(block, ImageBlock):
-                if block.data is not None:
-                    b64 = base64.b64encode(block.data).decode("ascii")
-                    output.append(
-                        {
-                            "type": "input_image",
-                            "image_url": f"data:{block.mime_type};base64,{b64}",
-                        }
-                    )
-                else:
-                    output.append({"type": "input_image", "image_url": block.url})
-            elif isinstance(block, DocumentBlock):
-                if block.data is not None:
-                    b64 = base64.b64encode(block.data).decode("ascii")
-                    filename = f"document.{_doc_extension(block.mime_type)}"
-                    output.append(
-                        {
-                            "type": "input_file",
-                            "filename": filename,
-                            "file_data": b64,
-                        }
-                    )
-                else:
-                    output.append({"type": "input_file", "file_url": block.url})
-            elif isinstance(block, (VideoBlock, AudioBlock)):
-                raise ValueError(
-                    "OpenAI Responses does not support video/audio blocks in "
-                    "tool results. Use Anthropic or Google for that."
-                )
-            else:
-                raise TypeError(f"unsupported content block: {type(block).__name__}")
+        output = [_content_block_to_input(block, "tool results") for block in result.blocks or []]
 
         return Message.model_construct(
             role="tool",

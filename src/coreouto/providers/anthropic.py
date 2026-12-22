@@ -32,6 +32,66 @@ def _system_text(msg: Message) -> str:
     return "\n".join(parts)
 
 
+def _content_block_to_wire(block: ContentBlock | ToolCall) -> dict[str, Any]:
+    """Convert one content block to its Anthropic wire shape (shared by user
+    messages and tool results)."""
+    if isinstance(block, TextBlock):
+        return {"type": "text", "text": block.text}
+    if isinstance(block, ImageBlock):
+        if block.data is not None:
+            return {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": block.mime_type,
+                    "data": base64.b64encode(block.data).decode("ascii"),
+                },
+            }
+        return {"type": "image", "source": {"type": "url", "url": block.url}}
+    if isinstance(block, DocumentBlock):
+        if block.data is not None:
+            return {
+                "type": "document",
+                "source": {
+                    "type": "text",
+                    "media_type": block.mime_type,
+                    "data": base64.b64encode(block.data).decode("ascii"),
+                },
+            }
+        return {"type": "document", "source": {"type": "url", "url": block.url}}
+    if isinstance(block, VideoBlock):
+        if block.data is not None:
+            return {
+                "type": "video",
+                "source": {
+                    "type": "base64",
+                    "media_type": block.mime_type,
+                    "data": base64.b64encode(block.data).decode("ascii"),
+                },
+            }
+        return {"type": "video", "source": {"type": "url", "url": block.url}}
+    if isinstance(block, AudioBlock):
+        if block.data is not None:
+            return {
+                "type": "audio",
+                "source": {
+                    "type": "base64",
+                    "media_type": block.mime_type,
+                    "data": base64.b64encode(block.data).decode("ascii"),
+                },
+            }
+        return {"type": "audio", "source": {"type": "url", "url": block.url}}
+    raise ValueError(f"unsupported content block: {type(block).__name__}")
+
+
+def _user_content(content: str | list[ContentBlock | ToolCall]) -> str | list[dict[str, Any]]:
+    """Wire content for a user message: a str keeps today's single text block,
+    a block list becomes one wire block per item."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [_content_block_to_wire(block) for block in content]
+
+
 def _import_anthropic():
     try:
         from anthropic import AsyncAnthropic
@@ -89,7 +149,7 @@ class AnthropicProvider:
                 anthropic_messages.append(
                     {
                         "role": "user",
-                        "content": [{"type": "text", "text": msg.content}],
+                        "content": _user_content(msg.content),
                     }
                 )
                 continue
@@ -257,86 +317,7 @@ class AnthropicProvider:
 
     def format_tool_result(self, tool_call: ToolCall, result: ToolResult) -> Message:
         if result.blocks is not None:
-            wire_blocks: list[dict[str, Any]] = []
-            for block in result.blocks:
-                if isinstance(block, TextBlock):
-                    wire_blocks.append({"type": "text", "text": block.text})
-                elif isinstance(block, ImageBlock):
-                    if block.data is not None:
-                        wire_blocks.append(
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": block.mime_type,
-                                    "data": base64.b64encode(block.data).decode("ascii"),
-                                },
-                            }
-                        )
-                    else:
-                        wire_blocks.append(
-                            {
-                                "type": "image",
-                                "source": {"type": "url", "url": block.url},
-                            }
-                        )
-                elif isinstance(block, DocumentBlock):
-                    if block.data is not None:
-                        wire_blocks.append(
-                            {
-                                "type": "document",
-                                "source": {
-                                    "type": "text",
-                                    "media_type": block.mime_type,
-                                    "data": base64.b64encode(block.data).decode("ascii"),
-                                },
-                            }
-                        )
-                    else:
-                        wire_blocks.append(
-                            {
-                                "type": "document",
-                                "source": {"type": "url", "url": block.url},
-                            }
-                        )
-                elif isinstance(block, VideoBlock):
-                    if block.data is not None:
-                        wire_blocks.append(
-                            {
-                                "type": "video",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": block.mime_type,
-                                    "data": base64.b64encode(block.data).decode("ascii"),
-                                },
-                            }
-                        )
-                    else:
-                        wire_blocks.append(
-                            {
-                                "type": "video",
-                                "source": {"type": "url", "url": block.url},
-                            }
-                        )
-                elif isinstance(block, AudioBlock):
-                    if block.data is not None:
-                        wire_blocks.append(
-                            {
-                                "type": "audio",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": block.mime_type,
-                                    "data": base64.b64encode(block.data).decode("ascii"),
-                                },
-                            }
-                        )
-                    else:
-                        wire_blocks.append(
-                            {
-                                "type": "audio",
-                                "source": {"type": "url", "url": block.url},
-                            }
-                        )
+            wire_blocks = [_content_block_to_wire(block) for block in result.blocks]
             return Message.model_construct(
                 role="tool",
                 content=wire_blocks,

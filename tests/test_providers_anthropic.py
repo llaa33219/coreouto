@@ -809,6 +809,107 @@ async def test_create_with_multimodal_tool_result(provider, fake_client):
 
 
 @pytest.mark.asyncio
+async def test_create_with_multimodal_user_message(provider, fake_client):
+    """A user message with content blocks becomes one wire block per item."""
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(input_tokens=1, output_tokens=1),
+        )
+    )
+    await provider.create(
+        messages=[
+            Message(
+                role="user",
+                content=[
+                    TextBlock(text="hi"),
+                    ImageBlock(data=b"\x89PNG", mime_type="image/png"),
+                ],
+            )
+        ],
+        model="claude-3-haiku-20240307",
+    )
+    call = fake_client.messages.calls[0]
+    assert call["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hi"},
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": "iVBORw==",
+                    },
+                },
+            ],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_multimodal_user_message_url_image(provider, fake_client):
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(input_tokens=1, output_tokens=1),
+        )
+    )
+    await provider.create(
+        messages=[
+            Message(
+                role="user",
+                content=[
+                    TextBlock(text="look"),
+                    DocumentBlock(url="https://example.com/doc.pdf"),
+                    VideoBlock(data=b"vid", mime_type="video/mp4"),
+                    AudioBlock(url="https://example.com/a.mp3"),
+                ],
+            )
+        ],
+        model="claude-3-haiku-20240307",
+    )
+    call = fake_client.messages.calls[0]
+    assert call["messages"][0]["content"] == [
+        {"type": "text", "text": "look"},
+        {"type": "document", "source": {"type": "url", "url": "https://example.com/doc.pdf"}},
+        {
+            "type": "video",
+            "source": {"type": "base64", "media_type": "video/mp4", "data": "dmlk"},
+        },
+        {"type": "audio", "source": {"type": "url", "url": "https://example.com/a.mp3"}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_str_user_message_wire_shape_unchanged(provider, fake_client):
+    """A plain str user message keeps the exact single-text-block wire shape."""
+    fake_client.messages.queue(
+        FakeMessage(
+            content=[FakeContentBlock(type="text", text="ok")],
+            usage=FakeUsage(input_tokens=1, output_tokens=1),
+        )
+    )
+    await provider.create(
+        messages=[Message(role="user", content="hi")],
+        model="claude-3-haiku-20240307",
+    )
+    call = fake_client.messages.calls[0]
+    assert call["messages"] == [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+
+
+@pytest.mark.asyncio
+async def test_create_user_message_with_tool_call_block_raises(provider, fake_client):
+    """A ToolCall is not a user content block; it must fail loudly, not be sent."""
+    with pytest.raises(ValueError, match="unsupported content block: ToolCall"):
+        await provider.create(
+            messages=[Message(role="user", content=[ToolCall(id="tc1", name="t", arguments={})])],
+            model="claude-3-haiku-20240307",
+        )
+
+
+@pytest.mark.asyncio
 async def test_create_handles_none_content(provider, fake_client):
     """Anthropic can return `content=None` for extended-thinking-only responses."""
     fake_client.messages.queue(

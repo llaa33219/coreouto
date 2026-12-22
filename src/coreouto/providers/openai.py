@@ -1,9 +1,20 @@
 from __future__ import annotations
 
+import base64
 import json
 from typing import TYPE_CHECKING, Any, cast
 
-from coreouto._types import LLMResponse, Message, TextBlock, ToolCall, ToolResult, Usage
+from coreouto._types import (
+    AudioBlock,
+    ContentBlock,
+    ImageBlock,
+    LLMResponse,
+    Message,
+    TextBlock,
+    ToolCall,
+    ToolResult,
+    Usage,
+)
 from coreouto.providers import register_provider
 from coreouto.tools import Tool
 
@@ -20,6 +31,56 @@ def _import_openai():
             "The openai package is required. Install it with: pip install coreouto[openai]"
         ) from exc
     return AsyncOpenAI
+
+
+# Chat Completions input_audio.format accepts only these two; derived from the
+# block's mime_type.
+_AUDIO_FORMATS = {"audio/wav": "wav", "audio/mpeg": "mp3"}
+
+
+def _user_content(content: str | list[ContentBlock | ToolCall]) -> str | list[dict[str, Any]]:
+    """Chat Completions content for a user message: a str is passed through
+    unchanged, a block list becomes OpenAI content parts."""
+    if isinstance(content, str):
+        return content
+    parts: list[dict[str, Any]] = []
+    for block in content:
+        if isinstance(block, TextBlock):
+            parts.append({"type": "text", "text": block.text})
+        elif isinstance(block, ImageBlock):
+            if block.data is not None:
+                b64 = base64.b64encode(block.data).decode("ascii")
+                url: str = f"data:{block.mime_type};base64,{b64}"
+            else:
+                # The ImageBlock validator guarantees exactly one of data/url.
+                assert block.url is not None
+                url = block.url
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+        elif isinstance(block, AudioBlock):
+            if block.data is None:
+                raise ValueError("AudioBlock in a user message requires 'data' to be set")
+            audio_format = _AUDIO_FORMATS.get(block.mime_type or "")
+            if audio_format is None:
+                raise ValueError(
+                    f"unsupported audio mime_type for OpenAI Chat Completions: {block.mime_type!r} "
+                    f"(expected one of {', '.join(_AUDIO_FORMATS)})"
+                )
+            parts.append(
+                {
+                    "type": "input_audio",
+                    "input_audio": {
+                        "data": base64.b64encode(block.data).decode("ascii"),
+                        "format": audio_format,
+                    },
+                }
+            )
+        else:
+            raise ValueError(
+                f"OpenAI Chat Completions does not support {type(block).__name__} in user "
+                f"messages. Supported blocks: TextBlock, ImageBlock, AudioBlock. Use the "
+                f"'openai-response' provider for documents, or Anthropic/Google for video."
+            )
+    return parts
 
 
 class OpenAIProvider:
@@ -62,7 +123,7 @@ class OpenAIProvider:
             if m.role == "system":
                 msgs.append({"role": "system", "content": m.content})
             elif m.role == "user":
-                msgs.append({"role": "user", "content": m.content})
+                msgs.append({"role": "user", "content": _user_content(m.content)})
             elif m.role == "assistant":
                 seen: set[str] = set()
                 if isinstance(m.content, str):

@@ -725,6 +725,106 @@ async def test_create_with_multimodal_tool_result(
     ]
 
 
+def _ok_response() -> FakeResponse:
+    return FakeResponse(
+        output=[
+            FakeResponseItem(type="message", role="assistant", content=[FakeOutputText(text="ok")])
+        ],
+        usage=FakeUsage(input_tokens=1, output_tokens=1),
+    )
+
+
+async def test_create_with_multimodal_user_message(
+    provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
+) -> None:
+    """A user message with content blocks becomes input_text / input_image parts."""
+    fake_client.responses = FakeResponsesClient(responses=[_ok_response()])
+    raw = b"\x89PNG"
+    messages = [
+        Message(
+            role="user",
+            content=[TextBlock(text="hi"), ImageBlock(data=raw, mime_type="image/png")],
+        )
+    ]
+
+    await provider.create(messages=messages, model="gpt-4o")
+
+    expected_b64 = base64.b64encode(raw).decode("ascii")
+    call = fake_client.responses.calls[0]
+    assert call["input"] == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "hi"},
+                {"type": "input_image", "image_url": f"data:image/png;base64,{expected_b64}"},
+            ],
+        }
+    ]
+
+
+async def test_create_multimodal_user_message_url_image_and_document(
+    provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
+) -> None:
+    fake_client.responses = FakeResponsesClient(responses=[_ok_response()])
+    messages = [
+        Message(
+            role="user",
+            content=[
+                ImageBlock(url="https://example.com/cat.png"),
+                DocumentBlock(url="https://example.com/paper.pdf"),
+                DocumentBlock(data=b"%PDF", mime_type="application/pdf"),
+            ],
+        )
+    ]
+
+    await provider.create(messages=messages, model="gpt-4o")
+
+    call = fake_client.responses.calls[0]
+    assert call["input"][0]["content"] == [
+        {"type": "input_image", "image_url": "https://example.com/cat.png"},
+        {"type": "input_file", "file_url": "https://example.com/paper.pdf"},
+        {
+            "type": "input_file",
+            "filename": "document.pdf",
+            "file_data": base64.b64encode(b"%PDF").decode("ascii"),
+        },
+    ]
+
+
+async def test_create_str_user_message_wire_shape_unchanged(
+    provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
+) -> None:
+    """A plain str user message keeps the exact single input_text part."""
+    fake_client.responses = FakeResponsesClient(responses=[_ok_response()])
+
+    await provider.create(messages=[Message(role="user", content="hi")], model="gpt-4o")
+
+    assert fake_client.responses.calls[0]["input"] == [
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+    ]
+
+
+async def test_create_user_message_unsupported_block_raises(
+    provider: OpenAIResponseProvider, fake_client: FakeAsyncOpenAI
+) -> None:
+    """video/audio have no Responses input part; the error names the block type."""
+    fake_client.responses = FakeResponsesClient(responses=[_ok_response()])
+    for block, name in [
+        (VideoBlock(url="https://example.com/v.mp4"), "VideoBlock"),
+        (AudioBlock(data=b"snd", mime_type="audio/wav"), "AudioBlock"),
+        (ToolCall(id="tc1", name="t", arguments={}), "ToolCall"),
+    ]:
+        with pytest.raises(
+            ValueError, match=f"video/audio blocks in user messages \\(got {name}\\)"
+        ):
+            await provider.create(
+                messages=[Message(role="user", content=[TextBlock(text="x"), block])],
+                model="gpt-4o",
+            )
+    assert not fake_client.responses.calls
+
+
 def test_provider_satisfies_protocol() -> None:
     from coreouto.providers.base import Provider
 

@@ -8,12 +8,16 @@ from typing import Any
 import pytest
 
 from coreouto._types import (
+    AudioBlock,
+    DocumentBlock,
     ImageBlock,
     LLMResponse,
     Message,
+    TextBlock,
     ToolCall,
     ToolResult,
     Usage,
+    VideoBlock,
 )
 from coreouto.providers import openai as openai_provider
 from coreouto.tools import Tool
@@ -327,6 +331,97 @@ def test_format_tool_result_multimodal_raises() -> None:
     msg = str(excinfo.value)
     assert "image block detected" in msg
     assert "openai-response" in msg
+
+
+@pytest.mark.asyncio
+async def test_create_with_multimodal_user_message() -> None:
+    """A user message with content blocks becomes OpenAI content parts."""
+    fake = FakeAsyncOpenAI(
+        _text_response("ok", {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+    )
+    provider = openai_provider.OpenAIProvider(client=fake)
+    messages = [
+        Message(
+            role="user",
+            content=[
+                TextBlock(text="hi"),
+                ImageBlock(data=b"\x89PNG", mime_type="image/png"),
+                AudioBlock(data=b"snd", mime_type="audio/wav"),
+            ],
+        )
+    ]
+
+    await provider.create(messages=messages, model="gpt-4o")
+
+    call = fake.chat.completions.calls[0]
+    assert call["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hi"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}},
+                {"type": "input_audio", "input_audio": {"data": "c25k", "format": "wav"}},
+            ],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_multimodal_user_message_url_image() -> None:
+    fake = FakeAsyncOpenAI(
+        _text_response("ok", {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+    )
+    provider = openai_provider.OpenAIProvider(client=fake)
+    messages = [
+        Message(role="user", content=[ImageBlock(url="https://example.com/cat.png")]),
+    ]
+
+    await provider.create(messages=messages, model="gpt-4o")
+
+    call = fake.chat.completions.calls[0]
+    assert call["messages"] == [
+        {
+            "role": "user",
+            "content": [{"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}}],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_str_user_message_wire_shape_unchanged() -> None:
+    """A plain str user message is still passed through as the raw string."""
+    fake = FakeAsyncOpenAI(
+        _text_response("ok", {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+    )
+    provider = openai_provider.OpenAIProvider(client=fake)
+
+    await provider.create(messages=[Message(role="user", content="hi")], model="gpt-4o")
+
+    assert fake.chat.completions.calls[0]["messages"] == [{"role": "user", "content": "hi"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "block, name",
+    [
+        (DocumentBlock(url="https://example.com/doc.pdf"), "DocumentBlock"),
+        (VideoBlock(url="https://example.com/v.mp4"), "VideoBlock"),
+        (ToolCall(id="tc1", name="t", arguments={}), "ToolCall"),
+    ],
+)
+async def test_create_user_message_unsupported_block_raises(block: Any, name: str) -> None:
+    """A block Chat Completions cannot express raises ValueError naming the type."""
+    fake = FakeAsyncOpenAI(
+        _text_response("ok", {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+    )
+    provider = openai_provider.OpenAIProvider(client=fake)
+
+    with pytest.raises(ValueError, match=f"does not support {name} in user messages"):
+        await provider.create(
+            messages=[Message(role="user", content=[TextBlock(text="x"), block])],
+            model="gpt-4o",
+        )
+    assert not fake.chat.completions.calls
 
 
 def test_import_error_when_openai_missing(monkeypatch: pytest.MonkeyPatch) -> None:

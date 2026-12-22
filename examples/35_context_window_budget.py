@@ -60,10 +60,11 @@ Run with:
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 
 import coreouto as co
-from coreouto._types import ErrorRule, LLMResponse, Message, ToolCall, Usage
+from coreouto._types import ErrorRule, LLMResponse, Message, TextBlock, ToolCall, Usage
 
 CONTEXT_WINDOW = 1_000_000  # tokens the model can see (input + output)
 OUTPUT_CAP = 260_000  # configured max_tokens: the largest answer we request
@@ -75,10 +76,26 @@ TOOL_CALLS_BEFORE_ANSWER = 7  # call 7 crosses the 740,000 input budget
 
 
 def count_tokens(messages: list[Message]) -> int:
-    """Estimate the prompt size of `messages` (no tokenizer, no network)."""
-    return sum(
-        math.ceil(len(m.content) * TOKENS_PER_CHAR) for m in messages if isinstance(m.content, str)
-    )
+    """Estimate the prompt size of `messages` (no tokenizer, no network).
+
+    This is a rough estimator: a real app must use the provider's counting
+    API (Anthropic: `client.messages.count_tokens`) or a real tokenizer.
+
+    Counts str content, the text of `TextBlock`s inside a list content, and
+    the JSON of every tool-call's arguments. Images, documents, video and
+    audio carry no text, so they contribute nothing here.
+    """
+    total = 0
+    for m in messages:
+        if isinstance(m.content, str):
+            total += math.ceil(len(m.content) * TOKENS_PER_CHAR)
+        else:
+            for block in m.content:
+                if isinstance(block, TextBlock):
+                    total += math.ceil(len(block.text) * TOKENS_PER_CHAR)
+        for tc in m.tool_calls or []:
+            total += math.ceil(len(json.dumps(tc.arguments)) * TOKENS_PER_CHAR)
+    return total
 
 
 class Fake400Error(Exception):
