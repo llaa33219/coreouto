@@ -1,0 +1,48 @@
+# Builds and publishes to PyPI automatically when a `vX.Y.Z` tag is pushed.
+#
+# Setup (one-time, on PyPI):
+#   https://pypi.org/manage/project/coreouto/settings/publishing/
+#   Publisher: GitLab CI/CD
+#   Namespace: llaa33219
+#   Project name: coreouto
+#   Top-level pipeline file path: .gitlab-ci.yml
+#   Environment name: pypi
+#
+# This uses OIDC trusted publishing (no API token in the project): twine exchanges the
+# `PYPI_ID_TOKEN` ID token for a short-lived PyPI token. Do NOT define TWINE_USERNAME,
+# TWINE_PASSWORD or TWINE_TOKEN as CI/CD variables — twine would use them instead.
+
+stages:
+  - build
+  - deploy
+
+build:
+  stage: build
+  image: python:3.12-bookworm
+  script:
+    - python -m pip install --upgrade build twine
+    - python -m build
+    - python -m twine check dist/*
+  artifacts:
+    paths:
+      - dist/
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/'
+
+publish:
+  stage: deploy
+  image: python:3.12-bookworm
+  dependencies:
+    - build
+  environment:
+    name: pypi
+  id_tokens:
+    PYPI_ID_TOKEN:
+      aud: pypi
+  script:
+    - python -m pip install -U twine
+    - twine upload dist/*
+  # Tags containing a hyphen are pre-releases and are not published — the same
+  # condition as the GitHub workflow's `if: "!contains(github.ref, '-')"`.
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/ && $CI_COMMIT_TAG !~ /-/'
