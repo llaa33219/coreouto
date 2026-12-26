@@ -1,3 +1,7 @@
+> **This repository is a mirror.**
+> The original repository is [llaa33219/coreouto on GitLab](https://gitlab.com/llaa33219/coreouto).
+> Issues, pull requests, and releases are handled there. This copy is synchronised from GitLab automatically, and anything pushed here is overwritten.
+
 <p align="center">
   <img src="./logo.svg" alt="coreouto" width="800">
 </p>
